@@ -163,7 +163,7 @@ namespace SpriteEvo.Assets
                 bool frontToBackDepth = effect.Enabled && effect.RenderOrder == SkeletonRenderOrderMode.FrontToBackDepth;
                 if (!frontToBackDepth && segment.BlendMode == SkeletonBlendMode.Normal && effect.Enabled && effect.FillPhase > 0f)
                 {
-                    shader = segment.PremultipliedAlpha ? SkeletonShaders.FillPremultiplied : SkeletonShaders.FillStraight;
+                    shader = segment.PremultipliedAlpha ? SkeletonShaders.Fill : SkeletonShaders.FillStraight;
                 }
                 else if (!frontToBackDepth && segment.HasDarkColor)
                 {
@@ -206,7 +206,7 @@ namespace SpriteEvo.Assets
             if (!depthMaskMaterials.TryGetValue(key, out Material material))
             {
                 PruneDestroyedTextureMaterials();
-                material = CreateMaterial(segment.Texture, SkeletonShaders.DepthMask, "SpriteEvo_DepthMask", tint, renderQueue);
+                material = CreateMaterial(segment.Texture, SkeletonShaders.DepthMask, "SpriteEvo_SkeletonDepthMask", tint, renderQueue);
                 material.SetFloat(AlphaCutoffPropertyId, clampedCutoff);
                 depthMaskMaterials.Add(key, material);
             }
@@ -222,7 +222,7 @@ namespace SpriteEvo.Assets
             if (!outlineMaterials.TryGetValue(key, out Material material))
             {
                 PruneDestroyedTextureMaterials();
-                material = CreateMaterial(segment.Texture, shader, "SpriteEvo_Outline", tint, renderQueue);
+                material = CreateMaterial(segment.Texture, shader, "SpriteEvo_SkeletonOutline", tint, renderQueue);
                 outlineMaterials.Add(key, material);
             }
 

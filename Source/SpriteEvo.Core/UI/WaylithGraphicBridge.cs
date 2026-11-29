@@ -18,9 +18,9 @@ namespace SpriteEvo.UI
 {
     internal static class WaylithGraphicBridge
     {
-        const string VertexShaderFileName = "SpriteEvo/UiOverlay.vert.glsl";
-        const string StraightFragmentFileName = "SpriteEvo/UiOverlay.frag.glsl";
-        const string PremultiplyFragmentFileName = "SpriteEvo/UiOverlayPremultiply.frag.glsl";
+        const string VertexShaderFileName = "SpriteEvo/SkeletonGraphic.vert.glsl";
+        const string StraightFragmentFileName = "SpriteEvo/SkeletonGraphic.frag.glsl";
+        const string PremultiplyFragmentFileName = "SpriteEvo/SkeletonGraphicPremultiply.frag.glsl";
         // Brutal.ImGui 的 IdxBuffer 为 16-bit ushort（上限 65535 顶点），单次批量 PrimReserve 限制在 16384 个三角形（49152 顶点）以内。
         const int MaxTrianglesPerChunk = 16384;
 

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Defs>
-    <ShaderDef Name="SpriteEvo_MapBase" Abstract="True">
+    <!-- 默认以预乘 Alpha（PMA）为基准，直通 Alpha 变体统一加 Straight 后缀 -->
+    <ShaderDef Name="SpriteEvo_SkeletonBase" Abstract="True">
         <shaderProgram>
             <vertexShaderFileName>Transparent.vert.glsl</vertexShaderFileName>
             <fragmentShaderFileName>Transparent.frag.glsl</fragmentShaderFileName>
@@ -9,59 +10,58 @@
             <cullMode>None</cullMode>
             <renderQueue>2900</renderQueue>
             <blendMode>Custom</blendMode>
-            <blendSrcFactor>SrcAlpha</blendSrcFactor>
+            <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_Straight</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_Skeleton</defName>
+    </ShaderDef>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonStraight</defName>
         <shaderProgram>
             <blendMode>Alpha</blendMode>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_Premultiplied</defName>
-        <shaderProgram>
-            <blendSrcFactor>One</blendSrcFactor>
-        </shaderProgram>
-    </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_Additive</defName>
-        <shaderProgram>
-            <blendMode>Additive</blendMode>
-        </shaderProgram>
-    </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_AdditivePMA</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonAdditive</defName>
         <shaderProgram>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>One</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_Multiply</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonAdditiveStraight</defName>
         <shaderProgram>
-            <blendSrcFactor>DstColor</blendSrcFactor>
+            <blendMode>Additive</blendMode>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_MultiplyStraight</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonMultiply</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapPremultiply.frag.glsl</fragmentShaderFileName>
             <blendSrcFactor>DstColor</blendSrcFactor>
+            <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_Screen</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonMultiplyStraight</defName>
+        <shaderProgram>
+            <fragmentShaderFileName>SpriteEvo/SkeletonPremultiply.frag.glsl</fragmentShaderFileName>
+            <blendSrcFactor>DstColor</blendSrcFactor>
+            <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
+        </shaderProgram>
+    </ShaderDef>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonScreen</defName>
         <shaderProgram>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcColor</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_ScreenStraight</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonScreenStraight</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapPremultiply.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonPremultiply.frag.glsl</fragmentShaderFileName>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcColor</blendDstFactor>
         </shaderProgram>
@@ -69,10 +69,10 @@
 
     <!-- 仅写深度遮罩着色器（配合常态混合挡住阴影与低层特效） -->
     <ShaderDef>
-        <defName>SpriteEvo_DepthMask</defName>
+        <defName>SpriteEvo_SkeletonDepthMask</defName>
         <shaderProgram>
             <vertexShaderFileName>Transparent.vert.glsl</vertexShaderFileName>
-            <fragmentShaderFileName>SpriteEvo/MapDepthMask.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonDepthMask.frag.glsl</fragmentShaderFileName>
             <depthTest>true</depthTest>
             <depthWrite>true</depthWrite>
             <colorWrite>false</colorWrite>
@@ -82,174 +82,167 @@
     </ShaderDef>
 
     <!-- 从前向后防重影深度裁剪着色器 -->
-    <ShaderDef Name="SpriteEvo_DepthCutoutBase" Abstract="True">
+    <ShaderDef Name="SpriteEvo_SkeletonDepthCutoutBase" Abstract="True">
         <shaderProgram>
             <vertexShaderFileName>Transparent.vert.glsl</vertexShaderFileName>
-            <fragmentShaderFileName>SpriteEvo/MapDepthCutout.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonDepthCutout.frag.glsl</fragmentShaderFileName>
             <transparent>true</transparent>
             <depthTest>true</depthTest>
             <depthWrite>true</depthWrite>
             <cullMode>None</cullMode>
             <renderQueue>2900</renderQueue>
-            <blendMode>Alpha</blendMode>
-        </shaderProgram>
-    </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_DepthCutoutBase">
-        <defName>SpriteEvo_DepthCutoutStraight</defName>
-    </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_DepthCutoutBase">
-        <defName>SpriteEvo_DepthCutoutPremultiplied</defName>
-        <shaderProgram>
             <blendMode>Custom</blendMode>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_DepthCutoutBase">
-        <defName>SpriteEvo_DepthCutoutAdditive</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
+        <defName>SpriteEvo_SkeletonDepthCutout</defName>
+    </ShaderDef>
+    <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
+        <defName>SpriteEvo_SkeletonDepthCutoutStraight</defName>
+        <shaderProgram>
+            <blendMode>Alpha</blendMode>
+        </shaderProgram>
+    </ShaderDef>
+    <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
+        <defName>SpriteEvo_SkeletonDepthCutoutAdditive</defName>
+        <shaderProgram>
+            <depthWrite>false</depthWrite>
+            <blendSrcFactor>One</blendSrcFactor>
+            <blendDstFactor>One</blendDstFactor>
+        </shaderProgram>
+    </ShaderDef>
+    <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
+        <defName>SpriteEvo_SkeletonDepthCutoutAdditiveStraight</defName>
         <shaderProgram>
             <depthWrite>false</depthWrite>
             <blendMode>Additive</blendMode>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_DepthCutoutBase">
-        <defName>SpriteEvo_DepthCutoutAdditivePMA</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
+        <defName>SpriteEvo_SkeletonDepthCutoutMultiply</defName>
         <shaderProgram>
             <depthWrite>false</depthWrite>
-            <blendMode>Custom</blendMode>
-            <blendSrcFactor>One</blendSrcFactor>
-            <blendDstFactor>One</blendDstFactor>
-        </shaderProgram>
-    </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_DepthCutoutBase">
-        <defName>SpriteEvo_DepthCutoutMultiply</defName>
-        <shaderProgram>
-            <depthWrite>false</depthWrite>
-            <blendMode>Custom</blendMode>
             <blendSrcFactor>DstColor</blendSrcFactor>
             <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_DepthCutoutBase">
-        <defName>SpriteEvo_DepthCutoutMultiplyStraight</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
+        <defName>SpriteEvo_SkeletonDepthCutoutMultiplyStraight</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapDepthCutoutPremultiply.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonDepthCutoutPremultiply.frag.glsl</fragmentShaderFileName>
             <depthWrite>false</depthWrite>
-            <blendMode>Custom</blendMode>
             <blendSrcFactor>DstColor</blendSrcFactor>
             <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_DepthCutoutBase">
-        <defName>SpriteEvo_DepthCutoutScreen</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
+        <defName>SpriteEvo_SkeletonDepthCutoutScreen</defName>
         <shaderProgram>
             <depthWrite>false</depthWrite>
-            <blendMode>Custom</blendMode>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcColor</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_DepthCutoutBase">
-        <defName>SpriteEvo_DepthCutoutScreenStraight</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
+        <defName>SpriteEvo_SkeletonDepthCutoutScreenStraight</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapDepthCutoutPremultiply.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonDepthCutoutPremultiply.frag.glsl</fragmentShaderFileName>
             <depthWrite>false</depthWrite>
-            <blendMode>Custom</blendMode>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcColor</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
 
-    <!-- 纯色填充 / 受击闪白着色器 -->
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_FillStraight</defName>
+    <!-- 纯色填充着色器 -->
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonFill</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapFill.frag.glsl</fragmentShaderFileName>
-            <blendMode>Alpha</blendMode>
+            <fragmentShaderFileName>SpriteEvo/SkeletonFill.frag.glsl</fragmentShaderFileName>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_FillPremultiplied</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonFillStraight</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapFillPremultiplied.frag.glsl</fragmentShaderFileName>
-            <blendSrcFactor>One</blendSrcFactor>
+            <fragmentShaderFileName>SpriteEvo/SkeletonFillStraight.frag.glsl</fragmentShaderFileName>
+            <blendMode>Alpha</blendMode>
         </shaderProgram>
     </ShaderDef>
 
     <!-- 外轮廓描边着色器（底层扩张描边与纯空心外框） -->
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_Outline</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonOutline</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapOutline.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonOutline.frag.glsl</fragmentShaderFileName>
             <blendMode>Alpha</blendMode>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_MapBase">
-        <defName>SpriteEvo_OutlineOnly</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonBase">
+        <defName>SpriteEvo_SkeletonOutlineOnly</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapOutlineOnly.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonOutlineOnly.frag.glsl</fragmentShaderFileName>
             <blendMode>Alpha</blendMode>
         </shaderProgram>
     </ShaderDef>
 
     <!-- Tint Black 双色染色着色器（顶点 TexCoord1 传入暗部颜色） -->
-    <ShaderDef Name="SpriteEvo_TintBlackBase" Abstract="True" ParentName="SpriteEvo_MapBase">
+    <ShaderDef Name="SpriteEvo_SkeletonTintBlackBase" Abstract="True" ParentName="SpriteEvo_SkeletonBase">
         <shaderProgram>
-            <vertexShaderFileName>SpriteEvo/MapTintBlack.vert.glsl</vertexShaderFileName>
-            <fragmentShaderFileName>SpriteEvo/MapTintBlackPremultiplied.frag.glsl</fragmentShaderFileName>
+            <vertexShaderFileName>SpriteEvo/SkeletonTintBlack.vert.glsl</vertexShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlack.frag.glsl</fragmentShaderFileName>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_TintBlackBase">
-        <defName>SpriteEvo_TintBlackStraight</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonTintBlackBase">
+        <defName>SpriteEvo_SkeletonTintBlack</defName>
+    </ShaderDef>
+    <ShaderDef ParentName="SpriteEvo_SkeletonTintBlackBase">
+        <defName>SpriteEvo_SkeletonTintBlackStraight</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapTintBlackStraight.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlackStraight.frag.glsl</fragmentShaderFileName>
             <blendMode>Alpha</blendMode>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_TintBlackBase">
-        <defName>SpriteEvo_TintBlackPremultiplied</defName>
-        <shaderProgram>
-            <blendSrcFactor>One</blendSrcFactor>
-        </shaderProgram>
-    </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_TintBlackBase">
-        <defName>SpriteEvo_TintBlackAdditive</defName>
-        <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapTintBlackStraight.frag.glsl</fragmentShaderFileName>
-            <blendMode>Additive</blendMode>
-        </shaderProgram>
-    </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_TintBlackBase">
-        <defName>SpriteEvo_TintBlackAdditivePMA</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonTintBlackBase">
+        <defName>SpriteEvo_SkeletonTintBlackAdditive</defName>
         <shaderProgram>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>One</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_TintBlackBase">
-        <defName>SpriteEvo_TintBlackMultiply</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonTintBlackBase">
+        <defName>SpriteEvo_SkeletonTintBlackAdditiveStraight</defName>
         <shaderProgram>
-            <blendSrcFactor>DstColor</blendSrcFactor>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlackStraight.frag.glsl</fragmentShaderFileName>
+            <blendMode>Additive</blendMode>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_TintBlackBase">
-        <defName>SpriteEvo_TintBlackMultiplyStraight</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonTintBlackBase">
+        <defName>SpriteEvo_SkeletonTintBlackMultiply</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapTintBlackStraightPremultiply.frag.glsl</fragmentShaderFileName>
             <blendSrcFactor>DstColor</blendSrcFactor>
+            <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_TintBlackBase">
-        <defName>SpriteEvo_TintBlackScreen</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonTintBlackBase">
+        <defName>SpriteEvo_SkeletonTintBlackMultiplyStraight</defName>
+        <shaderProgram>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlackStraightPremultiply.frag.glsl</fragmentShaderFileName>
+            <blendSrcFactor>DstColor</blendSrcFactor>
+            <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
+        </shaderProgram>
+    </ShaderDef>
+    <ShaderDef ParentName="SpriteEvo_SkeletonTintBlackBase">
+        <defName>SpriteEvo_SkeletonTintBlackScreen</defName>
         <shaderProgram>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcColor</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
-    <ShaderDef ParentName="SpriteEvo_TintBlackBase">
-        <defName>SpriteEvo_TintBlackScreenStraight</defName>
+    <ShaderDef ParentName="SpriteEvo_SkeletonTintBlackBase">
+        <defName>SpriteEvo_SkeletonTintBlackScreenStraight</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/MapTintBlackStraightPremultiply.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlackStraightPremultiply.frag.glsl</fragmentShaderFileName>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcColor</blendDstFactor>
         </shaderProgram>
