@@ -97,4 +97,4 @@ Author: Paluto22 (GitHub: [Paluto42](https://github.com/Paluto42/SpriteEvo)) · 
 
 Original SpriteEvo code is licensed under [CC BY-NC-SA 4.0](LICENSE) (Copyright (c) 2025-2026 Paluto22). Independent RimWorld mods that merely declare `Paluto22.SpriteEvo` as an external dependency are not restricted by the NC/SA terms and may choose their own license or funding model. Bundled Spine 3.8 / 4.2 runtimes and their embedded components remain under their own licenses rather than CC BY-NC-SA 4.0; see [Third-Party Notices](Main/3rdParty/NOTICE.md).
 
-> Note: This project is the RimWorld 1.7 V2 rewrite and official release succeeding the earlier [SpriteEvo - WIP](https://steamcommunity.com/sharedfiles/filedetails/?id=3464363197) (RimWorld 1.5 / 1.6).
+> Note: This project is a RimWorld 1.7 rewrite succeeding the earlier [SpriteEvo - WIP](https://steamcommunity.com/sharedfiles/filedetails/?id=3464363197) (RimWorld 1.5 / 1.6) and is not backward-compatible.

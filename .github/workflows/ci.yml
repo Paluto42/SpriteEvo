@@ -11,8 +11,21 @@ permissions:
 
 jobs:
   build:
-    name: Build (.NET 10 / Linux)
-    runs-on: ubuntu-latest
+    name: Build (.NET 10 / ${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+          - name: Windows
+            os: windows-latest
+          - name: macOS
+            os: macos-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -25,8 +38,8 @@ jobs:
 
       - name: Verify all projects restored
         run: |
-          csproj_count=$(find Source -name '*.csproj' -not -path '*/obj/*' | wc -l)
-          assets_count=$(find Source -name 'project.assets.json' | wc -l)
+          csproj_count=$(find Source -name '*.csproj' -not -path '*/obj/*' | wc -l | tr -d '[:space:]')
+          assets_count=$(find Source -name 'project.assets.json' | wc -l | tr -d '[:space:]')
           echo "csproj=$csproj_count assets=$assets_count"
           test "$csproj_count" -eq "$assets_count"
 
