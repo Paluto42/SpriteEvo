@@ -8,7 +8,7 @@
 
 [![RimWorld 1.7](https://img.shields.io/badge/RimWorld-1.7-brightgreen)](https://rimworldgame.com/) [![.NET 10](https://img.shields.io/badge/.NET-10.0-purple)](https://dotnet.microsoft.com/) [![Spine 3.8 / 4.2](https://img.shields.io/badge/Spine-3.8%20%7C%204.2-orange)](https://esotericsoftware.com/) [![Harmony 3.0](https://img.shields.io/badge/Harmony-3.0-red)](https://github.com/pardeike/Harmony)
 
-SpriteEvo 是面向 RimWorld 玩家与模组作者的 Spine 2D 骨骼动画运行时解决方案，可直接加载 Spine 导出资产并用于角色、地图对象、特效与 UI 界面。
+SpriteEvo (动画革命) 是面向 RimWorld 玩家与模组作者的 Spine 2D 骨骼动画运行时解决方案，可直接加载 Spine 导出资产并用于角色、地图对象、特效与 UI 界面。
 本项目适合在 RimWorld 中有以下开发需求的作者：
 - 有重度 Spine 资产使用需求、多版本 Spine 资产共存管理需求
 - 需要在 IMGUI界面 或 3D空间 中绘制、显示美观的 Spine 模型
