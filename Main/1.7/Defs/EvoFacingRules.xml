@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <!-- 三向槽位过滤（F_/B_/S_，朝西镜像） -->
+  <SpriteEvo.SpineFacingRuleDef>
+    <defName>SpriteEvo_FacingSlotFSB</defName>
+    <defaultFlipMode>WestOnly</defaultFlipMode>
+    <slotRules>
+      <li>
+        <pattern>F_*</pattern>
+        <facings>South</facings>
+      </li>
+      <li>
+        <pattern>B_*</pattern>
+        <facings>North</facings>
+      </li>
+      <li>
+        <pattern>S_*</pattern>
+        <facings>Side</facings>
+      </li>
+    </slotRules>
+  </SpriteEvo.SpineFacingRuleDef>
+
+  <!-- 四向槽位过滤（N_/E_/S_/W_，不镜像） -->
+  <SpriteEvo.SpineFacingRuleDef>
+    <defName>SpriteEvo_FacingSlotNESW</defName>
+    <defaultFlipMode>None</defaultFlipMode>
+    <slotRules>
+      <li>
+        <pattern>N_*</pattern>
+        <facings>North</facings>
+      </li>
+      <li>
+        <pattern>E_*</pattern>
+        <facings>East</facings>
+      </li>
+      <li>
+        <pattern>S_*</pattern>
+        <facings>South</facings>
+      </li>
+      <li>
+        <pattern>W_*</pattern>
+        <facings>West</facings>
+      </li>
+    </slotRules>
+  </SpriteEvo.SpineFacingRuleDef>
+
+  <!-- 三向动画名前缀（F_/B_/S_，朝西镜像） -->
+  <SpriteEvo.SpineFacingRuleDef>
+    <defName>SpriteEvo_FacingAnimFSB</defName>
+    <defaultFlipMode>WestOnly</defaultFlipMode>
+    <animPrefixes>
+      <south>F_</south>
+      <north>B_</north>
+      <east>S_</east>
+      <west>S_</west>
+    </animPrefixes>
+  </SpriteEvo.SpineFacingRuleDef>
+
+  <!-- 四向动画名前缀（N_/E_/S_/W_，不镜像） -->
+  <SpriteEvo.SpineFacingRuleDef>
+    <defName>SpriteEvo_FacingAnimNESW</defName>
+    <defaultFlipMode>None</defaultFlipMode>
+    <animPrefixes>
+      <north>N_</north>
+      <east>E_</east>
+      <south>S_</south>
+      <west>W_</west>
+    </animPrefixes>
+  </SpriteEvo.SpineFacingRuleDef>
+</Defs>

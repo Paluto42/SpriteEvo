@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<LanguageData>
+	<SpriteEvo_MaxIdleAssetsLabel>闲置骨骼资产缓存上限：{0}（0 表示用完即释放）</SpriteEvo_MaxIdleAssetsLabel>
+	<SpriteEvo_AutoPreloadLabel>实体上场与读档时自动后台预热骨骼资产</SpriteEvo_AutoPreloadLabel>
+	<SpriteEvo_AutoPreloadTooltip>在角色或道具进入地图与读档阶段提前在后台解码初始朝向的骨骼和图集，减少首次显示掉帧；内存紧张时可关闭，仍保留 Mod 手动预热。</SpriteEvo_AutoPreloadTooltip>
+	<SpriteEvo_ShowInspectorButtonLabel>普通模式下也在底部栏显示骨骼检视器按钮</SpriteEvo_ShowInspectorButtonLabel>
+	<SpriteEvo_ShowInspectorButtonTooltip>开发者模式下会自动在底部栏显示骨骼检视器入口；勾选后在非开发者模式下也始终显示。</SpriteEvo_ShowInspectorButtonTooltip>
+</LanguageData>

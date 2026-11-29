@@ -1,0 +1,28 @@
+name: 功能建议 / Feature Request
+description: 提出新能力、API 或配置扩展建议 / Suggest a new capability, API, or XML option
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: 使用场景 / Use Case
+      description: 你正在做什么 Mod 或效果？当前缺少什么支持？
+      placeholder: 描述你的使用场景...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案或接口 / Proposed Solution
+      placeholder: 你期望的 XML 字段、C# API 或运行期行为...
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充说明 / Additional Context
+      placeholder: 相关 Spine 版本、参考资料或截图（选填）
+    validations:
+      required: false

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <SpriteEvoPublish>true</SpriteEvoPublish>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Krafs.Rimworld.Ref" PrivateAssets="all" ExcludeAssets="runtime" />
+    <PackageReference Include="Lib.Harmony" PrivateAssets="all" ExcludeAssets="runtime" />
+    <ProjectReference Include="../SpriteEvo.Base/SpriteEvo.Base.csproj" />
+    <ProjectReference Include="../SpriteEvo.Core/SpriteEvo.Core.csproj" />
+    <ProjectReference Include="../Spine38.Waylith/Spine38.Waylith.csproj" />
+    <ProjectReference Include="../Spine42.Waylith/Spine42.Waylith.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Folder Include="Verse\Serialization\" />
+  </ItemGroup>
+</Project>

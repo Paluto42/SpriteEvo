@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pawn integration example: copy into your mod's Defs/ folder and replace defNames and paths -->
+<Defs>
+  <!-- 1. Declare the Spine asset -->
+  <SpriteEvo.SpineAssetDef>
+    <defName>Example_PawnAsset</defName>
+    <!-- Defaults to Spine42; Spine 3.8 exports must specify Spine38 explicitly -->
+    <runtimeVersion>Spine42</runtimeVersion>
+    <!-- Directory relative to the owning mod's root folder -->
+    <assetFolder>Textures/Spine/ExamplePawn</assetFolder>
+    <atlasFile>example.atlas.txt</atlasFile>
+    <skeletonFile>example.skel.bytes</skeletonFile>
+    <!-- Optional: auto-inferred from .skel/.skel.bytes (true) or .json/.json.txt (false) -->
+    <binarySkeleton>true</binarySkeleton>
+    <!-- true for straight-alpha atlases; false for Spine default premultiplied alpha (PMA) -->
+    <straightAlphaInput>false</straightAlphaInput>
+    <scale>0.01</scale>
+    <defaultMix>0.15</defaultMix>
+  </SpriteEvo.SpineAssetDef>
+
+  <!-- 2. Declare the pawn skeleton preset (single skeleton + built-in 3-way slot facing rule) -->
+  <SpriteEvo.SpineSkeletonDef>
+    <defName>Example_PawnSkeleton</defName>
+    <asset>Example_PawnAsset</asset>
+    <channel>body</channel>
+    <properties>
+      <skin>default</skin>
+      <idleAnimation>Idle</idleAnimation>
+      <loop>true</loop>
+    </properties>
+    <meshRender>
+      <drawSize>(1.5, 1.5)</drawSize>
+      <!-- Built-in rules live in Main/1.7/Defs/EvoFacingRules.xml; omit for single-face models -->
+      <facingRule>SpriteEvo_FacingSlotFSB</facingRule>
+      <slotDepth>0.001</slotDepth>
+    </meshRender>
+    <pawnRender>
+      <skipNodes>AllVanilla</skipNodes>
+    </pawnRender>
+  </SpriteEvo.SpineSkeletonDef>
+
+  <!--
+    Optional: multi-.skel per-facing setup (separate front/back/side files; omitted directions fall back to <asset>)
+
+  <SpriteEvo.SpineSkeletonDef>
+    <defName>Example_MultiFacePawnSkeleton</defName>
+    <asset>Example_AssetFront</asset>
+    <facingAssets>
+      <north>Example_AssetBack</north>
+      <east>Example_AssetSide</east>
+      <west>Example_AssetSide</west>
+    </facingAssets>
+    <meshRender>
+      <drawSize>(1.5, 1.5)</drawSize>
+      <flipMode>WestOnly</flipMode>
+    </meshRender>
+    <pawnRender>
+      <skipNodes>AllVanilla</skipNodes>
+    </pawnRender>
+  </SpriteEvo.SpineSkeletonDef>
+  -->
+
+  <!--
+    Optional: single-Def multi-model variants (deterministic weighted selection by thingIDNumber;
+    variants without <asset> inherit the top-level <asset>; weight = 0 is code-only, negative weight is invalid)
+
+  <SpriteEvo.SpineSkeletonDef>
+    <defName>Example_VariantPawnSkeleton</defName>
+    <asset>Example_PawnAsset</asset>
+    <variants>
+      <li>
+        <id>standard</id>
+        <weight>3</weight>
+      </li>
+      <li>
+        <id>commander</id>
+        <weight>1</weight>
+        <asset>Example_CommanderAsset</asset>
+        <skin>commander</skin>
+        <drawSize>(1.65, 1.65)</drawSize>
+      </li>
+      <li>
+        <id>awakened</id>
+        <weight>0</weight>
+        <asset>Example_AwakenedAsset</asset>
+      </li>
+    </variants>
+    <meshRender>
+      <drawSize>(1.5, 1.5)</drawSize>
+    </meshRender>
+    <pawnRender>
+      <skipNodes>AllVanilla</skipNodes>
+    </pawnRender>
+  </SpriteEvo.SpineSkeletonDef>
+  -->
+
+  <!--
+    3. Attaching to a Pawn ThingDef:
+       - Vanilla Human already has an empty "body" channel patched in by SpriteEvo; call
+         pawn.TrySetSkeleton("Example_PawnSkeleton") at runtime without writing a patch.
+       - For custom races or extra channels, add CompProperties_SkeletonPawn to ThingDef.<comps>:
+
+    <li Class="SpriteEvo.CompProperties_SkeletonPawn">
+      <skeleton>Example_PawnSkeleton</skeleton>
+    </li>
+  -->
+</Defs>

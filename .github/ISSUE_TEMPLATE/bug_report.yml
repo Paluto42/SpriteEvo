@@ -1,0 +1,56 @@
+name: Bug 反馈 / Bug Report
+description: 反馈 SpriteEvo 运行报错、渲染异常或兼容性问题 / Report a crash, rendering bug, or compatibility issue
+labels: ["bug"]
+body:
+  - type: input
+    id: rimworld_version
+    attributes:
+      label: RimWorld 版本 / RimWorld Version
+      placeholder: "1.7.xxxx"
+    validations:
+      required: true
+
+  - type: input
+    id: spriteevo_version
+    attributes:
+      label: SpriteEvo 版本 / SpriteEvo Version
+      placeholder: "1.0.0（Steam 工坊或 GitHub Release 版本）"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: spine_version
+    attributes:
+      label: 涉及的 Spine 运行时版本 / Spine Runtime Version
+      options:
+        - Spine 3.8
+        - Spine 4.2
+        - 两者都有 / Both
+        - 不确定 / Unknown
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: minimal_repro
+    attributes:
+      label: 复现环境确认 / Reproduction Check
+      options:
+        - label: 已确认仅启用 Harmony + SpriteEvo（以及触发问题所需的最少下游 Mod）可稳定复现 / Confirmed reproducible with Harmony + SpriteEvo (+ minimal dependent mod)
+          required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / Description & Steps to Reproduce
+      placeholder: 请简述实际表现、预期结果及复现步骤。
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与截图 / Player.log or HugsLib Log
+      description: 请粘贴关键报错堆栈或提供完整的 Player.log / HugsLib 链接。
+      placeholder: 粘贴报错日志或上传截图...
+    validations:
+      required: true

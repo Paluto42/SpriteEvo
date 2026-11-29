@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Non-Pawn Thing direct draw (CompSkeletonDirect) example: copy into your mod's Defs/ folder and replace defNames and paths -->
+<Defs>
+  <SpriteEvo.SpineAssetDef>
+    <defName>Example_DirectAsset</defName>
+    <runtimeVersion>Spine42</runtimeVersion>
+    <assetFolder>Textures/Spine/ExampleDirect</assetFolder>
+    <atlasFile>direct.atlas.txt</atlasFile>
+    <skeletonFile>direct.skel.bytes</skeletonFile>
+    <binarySkeleton>true</binarySkeleton>
+    <scale>0.01</scale>
+  </SpriteEvo.SpineAssetDef>
+
+  <SpriteEvo.SpineSkeletonDef>
+    <defName>Example_DirectSkeleton</defName>
+    <asset>Example_DirectAsset</asset>
+    <channel>body</channel>
+    <properties>
+      <skin>default</skin>
+      <idleAnimation>Idle</idleAnimation>
+      <loop>true</loop>
+    </properties>
+    <meshRender>
+      <drawSize>(1.2, 1.2)</drawSize>
+      <slotDepth>0.001</slotDepth>
+    </meshRender>
+  </SpriteEvo.SpineSkeletonDef>
+
+  <!-- 示例仅演示如何通过 <comps> 挂载 CompProperties_SkeletonDirect；实际建筑 ThingDef 还需补齐 graphicData/statBases 等字段。宿主需使用 RealtimeOnly 或 MapMeshAndRealtime。 -->
+  <ThingDef>
+    <defName>Example_SpineDirect</defName>
+    <label>example spine building</label>
+    <thingClass>ThingWithComps</thingClass>
+    <category>Building</category>
+    <drawerType>RealtimeOnly</drawerType>
+    <altitudeLayer>Building</altitudeLayer>
+    <comps>
+      <li Class="SpriteEvo.CompProperties_SkeletonDirect">
+        <skeleton>Example_DirectSkeleton</skeleton>
+      </li>
+    </comps>
+  </ThingDef>
+</Defs>

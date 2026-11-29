@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LanguageData>
+  <SpriteEvo_Inspector.label>骨骼检视器</SpriteEvo_Inspector.label>
+  <SpriteEvo_Inspector.description>打开 SpriteEvo 骨骼检视器，查看骨骼层级、实时预览与渲染性能。</SpriteEvo_Inspector.description>
+</LanguageData>

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Patch>
+  <Operation Class="PatchOperationConditional">
+    <xpath>Defs/ThingDef[defName="Human"]/comps</xpath>
+    <match Class="PatchOperationSequence">
+      <operations>
+        <li Class="PatchOperationConditional">
+          <xpath>Defs/ThingDef[defName="Human"]/comps/li[@Class="SpriteEvo.CompProperties_SkeletonPawn" and (not(channel) or channel="body")]</xpath>
+          <nomatch Class="PatchOperationAdd">
+            <xpath>Defs/ThingDef[defName="Human"]/comps</xpath>
+            <value>
+              <li Class="SpriteEvo.CompProperties_SkeletonPawn" />
+            </value>
+          </nomatch>
+        </li>
+        <li Class="PatchOperationConditional">
+          <xpath>Defs/ThingDef[defName="Human"]/comps/li[@Class="SpriteEvo.CompProperties_SkeletonPawn" and channel="head"]</xpath>
+          <nomatch Class="PatchOperationAdd">
+            <xpath>Defs/ThingDef[defName="Human"]/comps</xpath>
+            <value>
+              <li Class="SpriteEvo.CompProperties_SkeletonPawn">
+                <channel>head</channel>
+              </li>
+            </value>
+          </nomatch>
+        </li>
+      </operations>
+    </match>
+    <nomatch Class="PatchOperationAdd">
+      <xpath>Defs/ThingDef[defName="Human"]</xpath>
+      <value>
+        <comps>
+          <li Class="SpriteEvo.CompProperties_SkeletonPawn" />
+          <li Class="SpriteEvo.CompProperties_SkeletonPawn">
+            <channel>head</channel>
+          </li>
+        </comps>
+      </value>
+    </nomatch>
+  </Operation>
+</Patch>

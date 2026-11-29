@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+    <!-- 瞬态 Spine 特效 Mote 基类 -->
+    <ThingDef Name="SpriteEvo_MoteSkeletonBase" Abstract="True">
+        <label>Spine effect mote</label>
+        <thingClass>SpriteEvo.Mote_Skeleton</thingClass>
+        <category>Mote</category>
+        <drawerType>RealtimeOnly</drawerType>
+        <altitudeLayer>MoteOverhead</altitudeLayer>
+        <tickerType>Normal</tickerType>
+        <useHitPoints>false</useHitPoints>
+        <isSaveable>false</isSaveable>
+        <rotatable>false</rotatable>
+        <drawOffscreen>true</drawOffscreen>
+        <mote>
+            <solidTime>999999</solidTime>
+            <needsMaintenance>false</needsMaintenance>
+        </mote>
+    </ThingDef>
+
+    <ThingDef ParentName="SpriteEvo_MoteSkeletonBase">
+        <defName>SpriteEvo_MoteSkeleton</defName>
+        <mote>
+            <realTime>false</realTime>
+        </mote>
+    </ThingDef>
+
+    <ThingDef ParentName="SpriteEvo_MoteSkeletonBase">
+        <defName>SpriteEvo_MoteSkeletonRealtime</defName>
+        <mote>
+            <realTime>true</realTime>
+        </mote>
+    </ThingDef>
+</Defs>

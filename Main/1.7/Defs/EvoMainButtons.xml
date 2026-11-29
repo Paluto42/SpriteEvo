@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+    <MainButtonDef>
+        <defName>SpriteEvo_Inspector</defName>
+        <label>Skeleton</label>
+        <description>Open SpriteEvo skeleton hierarchy and inspector</description>
+        <workerClass>SpriteEvo.UI.MainButtonWorker_SkelInspector</workerClass>
+        <order>105</order>
+        <buttonVisible>true</buttonVisible>
+        <iconPath>UI/SpriteEvo_Inspector</iconPath>
+        <minimized>true</minimized>
+    </MainButtonDef>
+</Defs>

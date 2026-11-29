@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion Condition="'$(MSBuildProjectName)' != 'Spine38' and '$(MSBuildProjectName)' != 'Spine42'">14.0</LangVersion>
+    <Version>0.1.0</Version>
+    <Authors>Paluto22</Authors>
+    <Company>Paluto22</Company>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Deterministic>true</Deterministic>
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/bin/**;**/obj/**</DefaultItemExcludes>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+    <PathMap>$(MSBuildThisFileDirectory)=/src/</PathMap>
+  </PropertyGroup>
+  <Import Project="Local.Build.props" Condition="Exists('$(MSBuildThisFileDirectory)Local.Build.props')" />
+</Project>

@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (.NET 10 / Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore solution
+        run: dotnet restore SpriteEvo.slnx
+
+      - name: Verify all projects restored
+        run: |
+          csproj_count=$(find Source -name '*.csproj' -not -path '*/obj/*' | wc -l)
+          assets_count=$(find Source -name 'project.assets.json' | wc -l)
+          echo "csproj=$csproj_count assets=$assets_count"
+          test "$csproj_count" -eq "$assets_count"
+
+      - name: Build Debug
+        run: dotnet build SpriteEvo.slnx -c Debug --no-restore -warnaserror
+
+      - name: Build Release
+        run: dotnet build SpriteEvo.slnx -c Release --no-restore -warnaserror
+
+      - name: Verify Release assemblies
+        run: |
+          for dll in \
+            SpriteEvo.Base.dll \
+            SpriteEvo.Core.dll \
+            SpriteEvo.dll \
+            SpriteEvo.Experimental.dll \
+            Spine38.dll \
+            Spine38.Waylith.dll \
+            Spine42.dll \
+            Spine42.Waylith.dll; do
+            test -f "Main/1.7/Assemblies/$dll" || { echo "Missing $dll"; exit 1; }
+          done

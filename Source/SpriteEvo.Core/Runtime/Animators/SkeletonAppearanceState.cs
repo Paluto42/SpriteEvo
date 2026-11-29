@@ -1,0 +1,255 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SpriteEvo.Runtime
+{
+    public partial class SkeletonAppearanceState
+    {
+        readonly List<string> derivedOverlaySkins = [];
+        readonly List<OverlaySkinLayer> overlaySkinLayers = [];
+        readonly List<OverlaySkinLayer> tmpTargetOverlayLayers = [];
+        readonly Dictionary<string, string> attachmentOverrides = [];
+        readonly Dictionary<string, Color?> slotColorOverrides = [];
+
+        public string BaseSkin;
+        public float TimeScale = 1f;
+        public Color Color = Color.white;
+        public bool FlipX;
+        public int Version;
+
+        public IReadOnlyList<string> DerivedOverlaySkins => derivedOverlaySkins;
+
+        public IReadOnlyList<OverlaySkinLayer> OverlaySkinLayers => overlaySkinLayers;
+
+        public void InitializeFrom(ISkeletonInstance instance)
+        {
+            if (instance == null) return;
+
+            BaseSkin = instance.CurrentSkin;
+            instance.GetDerivedOverlaySkins(derivedOverlaySkins);
+            instance.GetOverlaySkinLayers(overlaySkinLayers);
+            TimeScale = instance.TimeScale;
+            Color = instance.Color;
+            FlipX = instance.FlipX;
+        }
+
+        public void SetDerivedOverlaySkins(IReadOnlyList<string> skins)
+        {
+            derivedOverlaySkins.Clear();
+            if (skins != null)
+            {
+                for (int index = 0; index < skins.Count; index++)
+                {
+                    if (!string.IsNullOrEmpty(skins[index]))
+                    {
+                        derivedOverlaySkins.Add(skins[index]);
+                    }
+                }
+            }
+            Version++;
+        }
+
+        public bool SetOverlaySkin(string layerKey, string skinName, int order)
+        {
+            if (string.IsNullOrEmpty(layerKey)) return false;
+
+            if (string.IsNullOrEmpty(skinName)) return ClearOverlaySkin(layerKey);
+
+            if (!UpsertOverlayLayer(overlaySkinLayers, layerKey, skinName, order)) return true;
+
+            Version++;
+            return true;
+        }
+
+        public bool ClearOverlaySkin(string layerKey)
+        {
+            if (string.IsNullOrEmpty(layerKey)) return false;
+
+            if (RemoveOverlayLayer(overlaySkinLayers, layerKey))
+            {
+                Version++;
+            }
+            return true;
+        }
+
+        public string GetOverlaySkin(string layerKey)
+        {
+            return FindOverlaySkin(overlaySkinLayers, layerKey);
+        }
+
+        public void GetOverlaySkinLayers(List<OverlaySkinLayer> results)
+        {
+            CopyOverlayLayers(overlaySkinLayers, results);
+        }
+
+        public void SetAttachment(string slotName, string attachmentName)
+        {
+            RemoveExternalAttachmentOverride(slotName);
+            clearedExternalSlots?.Remove(slotName);
+            attachmentOverrides[slotName] = attachmentName;
+            Version++;
+        }
+
+        public void SetSlotColor(string slotName, Color color)
+        {
+            slotColorOverrides[slotName] = color;
+            Version++;
+        }
+
+        public void ClearSlotColor(string slotName)
+        {
+            slotColorOverrides[slotName] = null;
+            Version++;
+        }
+
+        public void ApplyTo(ISkeletonInstance target)
+        {
+            if (target == null) return;
+
+            if (!string.IsNullOrEmpty(BaseSkin))
+            {
+                target.SetSkin(BaseSkin);
+            }
+            target.SetDerivedOverlaySkins(derivedOverlaySkins);
+            SyncOverlayLayersTo(target);
+            target.SetTimeScale(TimeScale);
+            target.SetColor(Color);
+            target.SetFlipX(FlipX);
+
+            foreach (KeyValuePair<string, string> pair in attachmentOverrides)
+            {
+                target.SetAttachment(pair.Key, pair.Value);
+            }
+
+            ApplyExternalAttachmentsTo(target);
+
+            foreach (KeyValuePair<string, Color?> pair in slotColorOverrides)
+            {
+                if (pair.Value.HasValue)
+                {
+                    target.SetSlotColor(pair.Key, pair.Value.Value);
+                }
+                else
+                {
+                    target.ClearSlotColor(pair.Key);
+                }
+            }
+        }
+
+        public void ClearAttachmentOverrides()
+        {
+            bool changed = false;
+            if (attachmentOverrides.Count > 0)
+            {
+                attachmentOverrides.Clear();
+                changed = true;
+            }
+            if (ClearAllExternalAttachmentOverrides())
+            {
+                changed = true;
+            }
+            if (changed)
+            {
+                Version++;
+            }
+        }
+
+        public void Clear()
+        {
+            derivedOverlaySkins.Clear();
+            overlaySkinLayers.Clear();
+            attachmentOverrides.Clear();
+            DisposeExternalAttachments();
+            slotColorOverrides.Clear();
+        }
+
+        void SyncOverlayLayersTo(ISkeletonInstance target)
+        {
+            tmpTargetOverlayLayers.Clear();
+            target.GetOverlaySkinLayers(tmpTargetOverlayLayers);
+            for (int index = 0; index < tmpTargetOverlayLayers.Count; index++)
+            {
+                if (FindOverlayLayerIndex(overlaySkinLayers, tmpTargetOverlayLayers[index].Key) < 0)
+                {
+                    target.ClearOverlaySkin(tmpTargetOverlayLayers[index].Key);
+                }
+            }
+            tmpTargetOverlayLayers.Clear();
+
+            for (int index = 0; index < overlaySkinLayers.Count; index++)
+            {
+                OverlaySkinLayer layer = overlaySkinLayers[index];
+                if (!target.SetOverlaySkin(layer.Key, layer.Skin, layer.Order))
+                {
+                    target.ClearOverlaySkin(layer.Key);
+                }
+            }
+        }
+
+        public static bool UpsertOverlayLayer(List<OverlaySkinLayer> layers, string layerKey, string skinName, int order)
+        {
+            int existingIndex = FindOverlayLayerIndex(layers, layerKey);
+            if (existingIndex >= 0)
+            {
+                OverlaySkinLayer existing = layers[existingIndex];
+                if (existing.Skin == skinName && existing.Order == order)
+                {
+                    return false;
+                }
+                layers.RemoveAt(existingIndex);
+            }
+
+            OverlaySkinLayer next = new(layerKey, skinName, order);
+            int insertIndex = 0;
+            while (insertIndex < layers.Count && CompareOverlayLayer(layers[insertIndex], in next) <= 0)
+            {
+                insertIndex++;
+            }
+            layers.Insert(insertIndex, next);
+            return true;
+        }
+
+        public static bool RemoveOverlayLayer(List<OverlaySkinLayer> layers, string layerKey)
+        {
+            int index = FindOverlayLayerIndex(layers, layerKey);
+            if (index < 0) return false;
+
+            layers.RemoveAt(index);
+            return true;
+        }
+
+        public static string FindOverlaySkin(List<OverlaySkinLayer> layers, string layerKey)
+        {
+            int index = FindOverlayLayerIndex(layers, layerKey);
+            return index >= 0 ? layers[index].Skin : null;
+        }
+
+        public static void CopyOverlayLayers(List<OverlaySkinLayer> source, List<OverlaySkinLayer> destination)
+        {
+            if (destination == null) return;
+
+            destination.Clear();
+            for (int index = 0; index < source.Count; index++)
+            {
+                destination.Add(source[index]);
+            }
+        }
+
+        static int FindOverlayLayerIndex(List<OverlaySkinLayer> layers, string layerKey)
+        {
+            if (string.IsNullOrEmpty(layerKey)) return -1;
+
+            for (int index = 0; index < layers.Count; index++)
+            {
+                if (layers[index].Key == layerKey) return index;
+            }
+            return -1;
+        }
+
+        static int CompareOverlayLayer(in OverlaySkinLayer left, in OverlaySkinLayer right)
+        {
+            int orderDiff = left.Order.CompareTo(right.Order);
+            return orderDiff != 0 ? orderDiff : string.CompareOrdinal(left.Key, right.Key);
+        }
+    }
+}

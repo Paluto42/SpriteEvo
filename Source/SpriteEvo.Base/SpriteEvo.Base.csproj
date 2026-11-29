@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <SpriteEvoPublish>true</SpriteEvoPublish>
+    <RootNamespace>SpriteEvo</RootNamespace>
+    <AssemblyName>SpriteEvo.Base</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>SpriteEvo.Core</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
+      <_Parameter1>SpriteEvo</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

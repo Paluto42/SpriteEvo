@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+	<name>SpriteEvo</name>
+	<author>Paluto22</author>
+	<packageId>Paluto22.SpriteEvo</packageId>
+	<modVersion>0.1.0</modVersion>
+	<url>https://github.com/Paluto42/SpriteEvo</url>
+	<supportedVersions>
+		<li>1.7</li>
+	</supportedVersions>
+	<modDependenciesByVersion>
+		<v1.7>
+			<li>
+				<packageId>brrainz.harmony</packageId>
+				<displayName>Harmony</displayName>
+				<steamWorkshopUrl>https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077</steamWorkshopUrl>
+			</li>
+		</v1.7>
+	</modDependenciesByVersion>
+	<loadAfterByVersion>
+		<v1.7>
+			<li>brrainz.harmony</li>
+			<li>Ludeon.RimWorld</li>
+		</v1.7>
+	</loadAfterByVersion>
+	<description>SpriteEvo is a Spine 2D animation solution for RimWorld 1.7 modders and players that loads Spine 3.8 and 4.2 exported assets directly for pawns, map objects, effects, and UI.
+This is the RimWorld 1.7 V2 rewrite and official release succeeding SpriteEvo - WIP.
+
+[Features]
+- Loads standard Spine exports (.skel / .json, .atlas, .png) directly and renders natively through Waylith.
+- Supports both Spine 3.8 and 4.2 runtimes behind unified C# APIs, XML Defs, and opt-in save serialization, allowing both versions to be mixed freely.
+- Supports four target types: pawns, direct-drawn map objects, map effects (with bone attachment and EffecterDef support), and UI views (RimWorld IMGUI drawing and mesh output for external UI).
+- Supports three multi-facing setups (slot/bone filtering, directional animation prefixes, per-direction .skel files) and single-Def model variants, with rotation sync, portrait refresh, layered skins and apparel rules, vanilla node replacement, and opt-in state saving.
+- Includes main-thread EvoTask async tasks synchronized with game pause and speed, SkeletonBehavior scripts, and global behavior injection.
+- Includes an in-game Skeleton Inspector to follow selected entities, inspect bones and slots, test multi-track playback and skins, and check render parameters and performance timing live.
+- Parses skeletons and decodes atlas PNGs on a background thread with on-demand main-thread GPU upload, configurable idle cache eviction, and scene-change resource cleanup.
+
+[Load Order and Settings]
+Load after Harmony and RimWorld. Adjust idle skeleton asset cache limit, background auto-preloading, and the Skeleton Inspector bottom-bar button under Options -> Mod Settings -> SpriteEvo.
+
+[Mods Using SpriteEvo]
+- MIS.Arknights
+
+[Docs and License]
+Documentation and examples: https://github.com/Paluto42/SpriteEvo
+Original code is licensed under CC BY-NC-SA 4.0 (independent mods using SpriteEvo as an external dependency are not restricted by NC/SA).
+
+---
+
+SpriteEvo 是面向 RimWorld 1.7 模组作者与玩家的 Spine 2D 骨骼动画解决方案，可直接加载 Spine 3.8 与 4.2 导出资产并用于角色、地图对象、特效与 UI 界面。
+本版本为承接早期 SpriteEvo - WIP、面向 RimWorld 1.7 的 V2 重构正式版。
+
+【特性】
+- 直接读取 Spine 导出的 .skel / .json、.atlas 与 .png 文件，通过 Waylith 后端原生渲染。
+- 同时支持 Spine 3.8 与 4.2 运行时，统一 C# 接口、XML Def 与可选存档格式，可混用两个版本的资产。
+- 支持四类挂靠对象：角色、非角色地图对象直接绘制、地图特效（支持骨骼挂点与原版 EffecterDef）和 UI 视图（支持 RimWorld IMGUI 直接绘制与外部 UI 网格输出）。
+- 支持三种多朝向方案（槽位/骨骼过滤、方向动画前缀、多 .skel 分朝向）与单 Def 多模型变体，涵盖转向续播、肖像同步、分层皮肤与服装联动、原版渲染节点替换及可选的状态存档恢复。
+- 内置同步游戏暂停与倍速的主线程异步任务 EvoTask、SkeletonBehavior 行为脚本与全局行为注入。
+- 自带游戏内骨骼检视器，可跟随选中实体预览多轨动画、查看骨骼与槽位层级、切换皮肤附件，并实时调试尺寸、偏移、渲染参数与性能耗时。
+- 后台线程解析骨骼并解码图集 PNG，主线程按需上传显存，支持闲置缓存回收与切场景释放资源。
+
+【加载顺序与设置】
+置于 Harmony 与 RimWorld 之后加载。游戏内可在 选项 -> 模组设置 -> SpriteEvo 调节闲置骨骼资产缓存上限、后台自动预热开关与骨骼检视器底栏入口。
+
+【使用 SpriteEvo 的模组】
+- MIS.Arknights
+
+【文档与许可】
+接入文档与示例：https://github.com/Paluto42/SpriteEvo
+原创代码采用 CC BY-NC-SA 4.0 许可（仅作为外部前置依赖的独立 Mod 不受 NC/SA 限制）。</description>
+</ModMetaData>

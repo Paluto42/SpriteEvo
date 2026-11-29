@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <SpriteEvoPublish>true</SpriteEvoPublish>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <NoWarn>$(NoWarn);CA2022</NoWarn>
+    <!-- 3.8 已自带泛型 OrderedDictionary；只为这套 3.8 源码（已将命名空间调整为 Spine38 以与 4.2 共存）提供其使用的标准库接口。 -->
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="netstandard" Private="false"
+               HintPath="$(NetCoreTargetingPackRoot)/NETStandard.Library.Ref/2.1.0/ref/netstandard2.1/netstandard.dll" />
+  </ItemGroup>
+</Project>

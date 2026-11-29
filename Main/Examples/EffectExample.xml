@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Map effect (SpineEffectDef / EffecterDef) example: copy into your mod's Defs/ folder and replace defNames and paths -->
+<Defs>
+  <SpriteEvo.SpineAssetDef>
+    <defName>Example_EffectAsset</defName>
+    <runtimeVersion>Spine42</runtimeVersion>
+    <assetFolder>Textures/Spine/ExampleEffect</assetFolder>
+    <atlasFile>slash.atlas.txt</atlasFile>
+    <skeletonFile>slash.skel.bytes</skeletonFile>
+    <binarySkeleton>true</binarySkeleton>
+    <scale>0.01</scale>
+  </SpriteEvo.SpineAssetDef>
+
+  <!-- Spawn directly from C# via SkeletonUtil.SpawnEffect("Example_SlashEffect", map, pos) -->
+  <SpriteEvo.SpineEffectDef>
+    <defName>Example_SlashEffect</defName>
+    <asset>Example_EffectAsset</asset>
+    <properties>
+      <idleAnimation>Slash</idleAnimation>
+      <loop>false</loop>
+    </properties>
+    <meshRender>
+      <drawSize>(2.0, 2.0)</drawSize>
+    </meshRender>
+    <altitudeLayer>MoteOverhead</altitudeLayer>
+    <fadeInTime>0.05</fadeInTime>
+    <fadeOutTime>0.15</fadeOutTime>
+    <destroyOnComplete>true</destroyOnComplete>
+    <destroyIfTargetLost>true</destroyIfTargetLost>
+    <followTargetFlip>true</followTargetFlip>
+  </SpriteEvo.SpineEffectDef>
+
+  <!-- Or wire into a vanilla EffecterDef without any C# code -->
+  <EffecterDef>
+    <defName>Example_SlashEffecter</defName>
+    <children>
+      <li Class="SpriteEvo.SubEffecterDef_Skeleton">
+        <effectDef>Example_SlashEffect</effectDef>
+        <spawnLocType>OnTarget</spawnLocType>
+        <attachToSpawnThing>true</attachToSpawnThing>
+      </li>
+    </children>
+  </EffecterDef>
+</Defs>

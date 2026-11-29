@@ -1,0 +1,15 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="Source/Directory.Build.props" />
+    <File Path="Source/Directory.Build.targets" />
+    <File Path="Source/Directory.Packages.props" />
+  </Folder>
+  <Project Path="Source/SpriteEvo.Base/SpriteEvo.Base.csproj" />
+  <Project Path="Source/SpriteEvo.Core/SpriteEvo.Core.csproj" />
+  <Project Path="Source/Spine38/Spine38.csproj" />
+  <Project Path="Source/Spine42/Spine42.csproj" />
+  <Project Path="Source/Spine38.Waylith/Spine38.Waylith.csproj" />
+  <Project Path="Source/Spine42.Waylith/Spine42.Waylith.csproj" />
+  <Project Path="Source/SpriteEvo/SpriteEvo.csproj" />
+  <Project Path="Source/SpriteEvo.Experimental/SpriteEvo.Experimental.csproj" />
+</Solution>

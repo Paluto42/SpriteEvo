@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<LanguageData>
+	<SpriteEvo_MaxIdleAssetsLabel>Max idle skeleton assets retained: {0} (0 = release immediately when unused)</SpriteEvo_MaxIdleAssetsLabel>
+	<SpriteEvo_AutoPreloadLabel>Auto-preload skeleton assets in background on spawn and save load</SpriteEvo_AutoPreloadLabel>
+	<SpriteEvo_AutoPreloadTooltip>Pre-decodes the initial facing skeleton and atlas in the background when pawns or props spawn or load onto a map to reduce first-draw hitches. Disable on low-memory systems; explicit mod preloads still work.</SpriteEvo_AutoPreloadTooltip>
+	<SpriteEvo_ShowInspectorButtonLabel>Always show Skeleton Inspector button on bottom bar</SpriteEvo_ShowInspectorButtonLabel>
+	<SpriteEvo_ShowInspectorButtonTooltip>The Skeleton Inspector button is automatically shown in Dev Mode. Enable this to keep it visible outside Dev Mode as well.</SpriteEvo_ShowInspectorButtonTooltip>
+</LanguageData>

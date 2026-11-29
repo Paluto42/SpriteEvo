@@ -1,0 +1,10 @@
+# Auto detect text files and perform LF normalization
+* text=auto eol=lf
+
+# Binary files
+*.dll binary
+*.png binary
+
+# Keep upstream Spine runtime sources unchanged and exclude from GitHub linguist stats
+Source/Spine38/** !eol linguist-vendored
+Source/Spine42/** !eol linguist-vendored
