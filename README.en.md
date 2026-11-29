@@ -1,8 +1,7 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="Docs/Assets/SpriteEvo_Logo_Dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="Docs/Assets/SpriteEvo_Logo_Light.svg">
-  <img alt="SpriteEvo" src="Docs/Assets/SpriteEvo_Logo_Light.svg" width="340">
-</picture>
+<p>
+  <img alt="SpriteEvo" src="Docs/Assets/SpriteEvo_Logo_Dark.svg#gh-dark-mode-only" width="340">
+  <img alt="SpriteEvo" src="Docs/Assets/SpriteEvo_Logo_Light.svg#gh-light-mode-only" width="340">
+</p>
 
 [简体中文](README.md) | [English](README.en.md)
 
