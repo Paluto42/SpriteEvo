@@ -112,15 +112,9 @@ namespace SpriteEvo.Experimental
             secondsSinceThoughtRefresh = thoughtPollInterval;
             reactionPlaying = false;
 
-            if (expressionUpdatesPortrait && ctx.Pawn != null)
+            if (expressionUpdatesPortrait && ctx.Controller is CompSkeletonPawn comp)
             {
-                string channel = !string.IsNullOrEmpty(ctx.Channel)
-                    ? ctx.Channel
-                    : ctx.Def is SpineSkeletonDef skeletonDef
-                        ? skeletonDef.ResolveChannel()
-                        : SkeletonUtil.DefaultChannel;
-                CompSkeletonPawn pawnComp = ctx.Pawn.GetSkeletonComp(channel);
-                pawnComp?.SetTrackUpdatesPortrait(expressionTrack, true);
+                comp.SetTrackUpdatesPortrait(expressionTrack, true);
             }
 
             if (ctx.IsRestoredFromSave)
@@ -306,23 +300,23 @@ namespace SpriteEvo.Experimental
 
         async EvoTask RunMoodLoop(BehaviorContext ctx)
         {
-            while (!DetachToken.IsCancellationRequested)
+            while (!ctx.DetachToken.IsCancellationRequested)
             {
                 UpdateMoodVisual(ctx, false);
-                await Delay(moodPollInterval);
+                await ctx.Delay(moodPollInterval);
                 secondsSinceThoughtRefresh += moodPollInterval;
             }
         }
 
         async EvoTask RunBlinkLoop(BehaviorContext ctx)
         {
-            while (!DetachToken.IsCancellationRequested)
+            while (!ctx.DetachToken.IsCancellationRequested)
             {
                 float waitSeconds = blinkIntervalMax > blinkIntervalMin
                     ? Rand.Range(blinkIntervalMin, blinkIntervalMax)
                     : blinkIntervalMin;
-                await Delay(waitSeconds);
-                if (DetachToken.IsCancellationRequested) break;
+                await ctx.Delay(waitSeconds);
+                if (ctx.DetachToken.IsCancellationRequested) break;
 
                 if (reactionPlaying || !CanBlink(ctx.Pawn)) continue;
                 if (string.IsNullOrEmpty(blinkAnimation) || !ctx.Controller.HasAnimation(blinkAnimation)) continue;
@@ -344,13 +338,13 @@ namespace SpriteEvo.Experimental
                 controller.SetEmptyAnimation(blinkTrack, 0f);
                 controller.AddAnimation(blinkTrack, blinkAnimation, false, mix, mix);
                 controller.AddEmptyAnimation(blinkTrack, mix, mix + hold);
-                await Delay((mix * 2f) + hold);
+                await ctx.Delay((mix * 2f) + hold);
                 return;
             }
 
             controller.SetAnimation(blinkTrack, blinkAnimation, false, mix);
-            await WaitComplete(blinkTrack, blinkAnimation);
-            if (!DetachToken.IsCancellationRequested)
+            await ctx.WaitComplete(blinkTrack, blinkAnimation);
+            if (!ctx.DetachToken.IsCancellationRequested)
             {
                 controller.SetEmptyAnimation(blinkTrack, mix);
             }
@@ -363,8 +357,8 @@ namespace SpriteEvo.Experimental
             {
                 float mix = Mathf.Max(0f, trackMixDuration);
                 ctx.Controller.SetAnimation(reactionTrack, animationName, false, mix);
-                await WaitComplete(reactionTrack, animationName);
-                if (!DetachToken.IsCancellationRequested)
+                await ctx.WaitComplete(reactionTrack, animationName);
+                if (!ctx.DetachToken.IsCancellationRequested)
                 {
                     ctx.Controller.SetEmptyAnimation(reactionTrack, mix);
                 }

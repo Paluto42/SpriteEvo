@@ -16,12 +16,24 @@ namespace SpriteEvo.Behaviors
             Detached
         }
 
+        readonly struct BehaviorEntry
+        {
+            public readonly SkeletonBehavior Behavior;
+            public readonly BehaviorContext Context;
+
+            public BehaviorEntry(SkeletonBehavior behavior, BehaviorContext context)
+            {
+                Behavior = behavior;
+                Context = context;
+            }
+        }
+
         const int MaxActionDepth = 8;
 
         static readonly List<Func<BehaviorContext, SkeletonBehavior>> globalProviders = [];
 
         readonly BehaviorContext context;
-        readonly List<SkeletonBehavior> activeBehaviors;
+        readonly List<BehaviorEntry> activeBehaviors;
         List<SkeletonBehavior> pendingBehaviors;
         RunnerState state;
         int actionDepth;
@@ -95,6 +107,7 @@ namespace SpriteEvo.Behaviors
                     Func<BehaviorContext, SkeletonBehavior> provider = providersSnapshot[index];
                     try
                     {
+                        // 此时尚未绑定行为；异步任务须在 OnAttach 中启动。
                         SkeletonBehavior injected = provider(ctx);
                         if (injected != null)
                         {
@@ -125,11 +138,12 @@ namespace SpriteEvo.Behaviors
                     if (state != RunnerState.Attaching) break;
 
                     SkeletonBehavior behavior = pending[index];
+                    BehaviorContext behaviorContext = context.Bind(behavior);
                     bool attachSucceeded = false;
                     try
                     {
                         behavior.InternalBeginAttach();
-                        behavior.OnAttach(context);
+                        behavior.OnAttach(behaviorContext);
                         attachSucceeded = true;
                     }
                     catch (Exception exception)
@@ -139,11 +153,11 @@ namespace SpriteEvo.Behaviors
 
                     if (attachSucceeded && state == RunnerState.Attaching)
                     {
-                        activeBehaviors.Add(behavior);
+                        activeBehaviors.Add(new BehaviorEntry(behavior, behaviorContext));
                     }
                     else
                     {
-                        TryDetachBehavior(behavior);
+                        TryDetachBehavior(behavior, behaviorContext);
                     }
                 }
             }
@@ -160,18 +174,19 @@ namespace SpriteEvo.Behaviors
 
             for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
             {
-                SkeletonBehavior behavior = activeBehaviors[index];
+                BehaviorEntry entry = activeBehaviors[index];
                 try
                 {
-                    behavior.OnTick(context, deltaSeconds);
+                    // 先推进既定等待，再执行 OnTick；避免 OnTick 内登记的 NextTick 在同一次更新里提前醒来。
+                    entry.Behavior.TaskHost?.Tick(deltaSeconds);
                     if (IsDispatchReady)
                     {
-                        behavior.TaskHost?.Tick(deltaSeconds);
+                        entry.Behavior.OnTick(entry.Context, deltaSeconds);
                     }
                 }
                 catch (Exception exception)
                 {
-                    LogException("OnTick", behavior, exception);
+                    LogException("OnTick", entry.Behavior, exception);
                 }
             }
         }
@@ -182,18 +197,18 @@ namespace SpriteEvo.Behaviors
 
             for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
             {
-                SkeletonBehavior behavior = activeBehaviors[index];
+                BehaviorEntry entry = activeBehaviors[index];
                 try
                 {
-                    behavior.OnAnimationCompleted(context, track, animationName);
+                    entry.Behavior.OnAnimationCompleted(entry.Context, track, animationName);
                     if (IsDispatchReady)
                     {
-                        behavior.TaskHost?.NotifyAnimationCompleted(track, animationName);
+                        entry.Behavior.TaskHost?.NotifyAnimationCompleted(track, animationName);
                     }
                 }
                 catch (Exception exception)
                 {
-                    LogException("OnAnimationCompleted", behavior, exception);
+                    LogException("OnAnimationCompleted", entry.Behavior, exception);
                 }
             }
         }
@@ -204,18 +219,18 @@ namespace SpriteEvo.Behaviors
 
             for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
             {
-                SkeletonBehavior behavior = activeBehaviors[index];
+                BehaviorEntry entry = activeBehaviors[index];
                 try
                 {
-                    behavior.OnAnimationEvent(context, in eventData);
+                    entry.Behavior.OnAnimationEvent(entry.Context, in eventData);
                     if (IsDispatchReady)
                     {
-                        behavior.TaskHost?.NotifyAnimationEvent(in eventData);
+                        entry.Behavior.TaskHost?.NotifyAnimationEvent(in eventData);
                     }
                 }
                 catch (Exception exception)
                 {
-                    LogException("OnAnimationEvent", behavior, exception);
+                    LogException("OnAnimationEvent", entry.Behavior, exception);
                 }
             }
         }
@@ -227,14 +242,15 @@ namespace SpriteEvo.Behaviors
             context.Facing = facing;
             for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
             {
-                SkeletonBehavior behavior = activeBehaviors[index];
+                BehaviorEntry entry = activeBehaviors[index];
+                entry.Context.Facing = facing;
                 try
                 {
-                    behavior.OnFacingChanged(context, facing);
+                    entry.Behavior.OnFacingChanged(entry.Context, facing);
                 }
                 catch (Exception exception)
                 {
-                    LogException("OnFacingChanged", behavior, exception);
+                    LogException("OnFacingChanged", entry.Behavior, exception);
                 }
             }
         }
@@ -246,14 +262,15 @@ namespace SpriteEvo.Behaviors
             context.VariantId = currentVariantId;
             for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
             {
-                SkeletonBehavior behavior = activeBehaviors[index];
+                BehaviorEntry entry = activeBehaviors[index];
+                entry.Context.VariantId = currentVariantId;
                 try
                 {
-                    behavior.OnVariantChanged(context, previousVariantId, currentVariantId);
+                    entry.Behavior.OnVariantChanged(entry.Context, previousVariantId, currentVariantId);
                 }
                 catch (Exception exception)
                 {
-                    LogException("OnVariantChanged", behavior, exception);
+                    LogException("OnVariantChanged", entry.Behavior, exception);
                 }
             }
         }
@@ -277,22 +294,22 @@ namespace SpriteEvo.Behaviors
             {
                 for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
                 {
-                    SkeletonBehavior behavior = activeBehaviors[index];
+                    BehaviorEntry entry = activeBehaviors[index];
                     try
                     {
-                        if (behavior.OnAction(context, in action))
+                        if (entry.Behavior.OnAction(entry.Context, in action))
                         {
                             handled = true;
                         }
 
-                        if (IsDispatchReady && behavior.TaskHost != null && behavior.TaskHost.NotifyAction(in action))
+                        if (IsDispatchReady && entry.Behavior.TaskHost != null && entry.Behavior.TaskHost.NotifyAction(in action))
                         {
                             handled = true;
                         }
                     }
                     catch (Exception exception)
                     {
-                        LogException("OnAction", behavior, exception);
+                        LogException("OnAction", entry.Behavior, exception);
                     }
                 }
             }
@@ -311,7 +328,8 @@ namespace SpriteEvo.Behaviors
             state = RunnerState.Detaching;
             for (int index = activeBehaviors.Count - 1; index >= 0; index--)
             {
-                TryDetachBehavior(activeBehaviors[index]);
+                BehaviorEntry entry = activeBehaviors[index];
+                TryDetachBehavior(entry.Behavior, entry.Context);
             }
 
             activeBehaviors.Clear();
@@ -319,7 +337,7 @@ namespace SpriteEvo.Behaviors
             state = RunnerState.Detached;
         }
 
-        void TryDetachBehavior(SkeletonBehavior behavior)
+        void TryDetachBehavior(SkeletonBehavior behavior, BehaviorContext behaviorContext)
         {
             try
             {
@@ -331,7 +349,7 @@ namespace SpriteEvo.Behaviors
             }
             try
             {
-                behavior.OnDetach(context);
+                behavior.OnDetach(behaviorContext);
             }
             catch (Exception exception)
             {

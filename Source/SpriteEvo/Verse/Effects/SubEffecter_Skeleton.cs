@@ -135,7 +135,6 @@ namespace SpriteEvo
 
                 EffectSpawnOptions spawnOptions = new()
                 {
-                    WorldPosition = spawnPos,
                     Rotation = rotation,
                     Scale = scale,
                     Color = EffectiveColor,
@@ -151,7 +150,7 @@ namespace SpriteEvo
                     FollowRotation = skeletonDef.followTargetRotation,
                     FlipX = false
                 };
-                Mote_Skeleton mote = Mote_Skeleton.CreateAndSpawn(skeletonDef.effectDef, map, in spawnOptions);
+                Mote_Skeleton mote = Mote_Skeleton.SpawnAtResolvedPosition(skeletonDef.effectDef, map, spawnPos, in spawnOptions);
 
                 if (mote != null)
                 {

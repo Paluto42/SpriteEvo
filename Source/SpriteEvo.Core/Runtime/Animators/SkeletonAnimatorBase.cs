@@ -8,7 +8,7 @@ using Verse;
 
 namespace SpriteEvo.Runtime
 {
-    public abstract class SkeletonAnimatorBase : ISkeletonController, ISkeletonPhysicsController, IDisposable
+    public abstract class SkeletonAnimatorBase : ISkeletonController, IAnimationWaitTarget, ISkeletonPhysicsController, IDisposable
     {
         static readonly List<int> tmpSourceTracks = [];
         static readonly List<int> tmpTargetTracks = [];
@@ -24,6 +24,8 @@ namespace SpriteEvo.Runtime
         public SkeletonFacing CurrentFacing { get; protected set; } = SkeletonFacing.South;
 
         public bool IsDisposed => disposed;
+
+        bool IAnimationWaitTarget.CanWaitForAnimation => !disposed;
 
         protected virtual ISkeletonInstance ActiveInspectInstance => null;
 
@@ -272,6 +274,7 @@ namespace SpriteEvo.Runtime
 
         public abstract SkeletonMapMeshes PrepareMeshes(SkeletonFacing facing, float maxSlotDepthSpan, SkeletonRenderEffect effect);
 
+        // 返回动画器持有的借用实例，调用方不得使用 using 或自行释放。
         public abstract ISkeletonInstance PrepareGraphicInstance(SkeletonFacing? facing);
 
         public abstract bool IsPremultiplied(Material material);

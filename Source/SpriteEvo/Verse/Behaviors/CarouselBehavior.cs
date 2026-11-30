@@ -63,18 +63,15 @@ namespace SpriteEvo.Behaviors
                 return;
             }
 
-            if (!ctx.IsRestoredFromSave)
+            string current = ctx.Controller.GetAnimation(track);
+            if (string.IsNullOrEmpty(current))
             {
                 ctx.Controller.SetAnimation(track, baseAnimation, true);
             }
-            else
+            else if (current != baseAnimation && animations != null && animations.Contains(current))
             {
-                string current = ctx.Controller.GetAnimation(track);
-                if (!string.IsNullOrEmpty(current) && current != baseAnimation && animations != null && animations.Contains(current))
-                {
-                    playingInsert = true;
-                    activeInsert = current;
-                }
+                playingInsert = true;
+                activeInsert = current;
             }
 
             active = true;

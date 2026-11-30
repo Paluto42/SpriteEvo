@@ -152,24 +152,7 @@ namespace SpriteEvo
         // 按完整参数结构体生成地图 Spine 特效（支持覆写循环、变体、骨骼跟随等全部选项）。
         public static Mote_Skeleton SpawnEffect(this SpineEffectDef effectDef, Map map, in EffectSpawnOptions options)
         {
-            if (effectDef == null) return null;
-
-            EffectSpawnOptions resolved = options;
-            if (resolved.AttachTarget != null)
-            {
-                Thing target = resolved.AttachTarget;
-                if (target.Destroyed || !target.Spawned) return null;
-                map ??= target.Map;
-                if (resolved.WorldPosition == Vector3.zero)
-                {
-                    Vector3 anchor = TryResolveEffectAnchor(target, resolved.BoneChannel, resolved.BoneName, resolved.AttachPoint, out Vector3 resolvedAnchor)
-                        ? resolvedAnchor
-                        : target.DrawPos;
-                    resolved.WorldPosition = anchor + resolved.AttachOffset;
-                }
-            }
-
-            return Mote_Skeleton.CreateAndSpawn(effectDef, map, in resolved);
+            return Mote_Skeleton.CreateAndSpawn(effectDef, map, in options);
         }
 
         public static Mote_Skeleton SpawnEffect(this SpineEffectDef effectDef, Map map, Vector3 worldPos)
@@ -223,24 +206,7 @@ namespace SpriteEvo
 
         public static Mote_Skeleton SpawnEffectAttached(this SpineEffectDef effectDef, Thing target, Vector3 offset, float rotation, float scale, Color color, string variantId)
         {
-            if (effectDef == null || target == null || target.Destroyed || !target.Spawned || target.Map == null)
-            {
-                return null;
-            }
-
-            EffectSpawnOptions options = new()
-            {
-                WorldPosition = target.DrawPos + offset,
-                Rotation = rotation,
-                Scale = scale,
-                Color = color,
-                VariantId = variantId,
-                AttachTarget = target,
-                AttachOffset = offset,
-                FollowFlip = effectDef.followTargetFlip,
-                FollowRotation = effectDef.followTargetRotation
-            };
-            return Mote_Skeleton.CreateAndSpawn(effectDef, target.Map, in options);
+            return SpawnEffectAttached(effectDef, target, DefaultChannel, null, offset, rotation, scale, color, variantId);
         }
 
         public static Mote_Skeleton SpawnEffectAttached(this SpineEffectDef effectDef, Thing target, string boneName, Vector3 offset, float rotation, float scale, Color color)
@@ -250,30 +216,14 @@ namespace SpriteEvo
 
         public static Mote_Skeleton SpawnEffectAttached(this SpineEffectDef effectDef, Thing target, string boneChannel, string boneName, Vector3 offset, float rotation, float scale, Color color, string variantId)
         {
-            if (effectDef == null || target == null || target.Destroyed || !target.Spawned || target.Map == null)
-            {
-                return null;
-            }
-
-            string channel = !string.IsNullOrWhiteSpace(boneChannel) ? boneChannel.Trim() : DefaultChannel;
-            Vector3 anchor = TryResolveEffectAnchor(target, channel, boneName, default, out Vector3 resolvedAnchor)
-                ? resolvedAnchor
-                : target.DrawPos;
-            EffectSpawnOptions options = new()
-            {
-                WorldPosition = anchor + offset,
-                Rotation = rotation,
-                Scale = scale,
-                Color = color,
-                VariantId = variantId,
-                AttachTarget = target,
-                BoneChannel = channel,
-                BoneName = boneName,
-                AttachOffset = offset,
-                FollowFlip = effectDef.followTargetFlip,
-                FollowRotation = effectDef.followTargetRotation
-            };
-            return Mote_Skeleton.CreateAndSpawn(effectDef, target.Map, in options);
+            EffectSpawnOptions options = EffectSpawnOptions.AttachedTo(target, offset);
+            options.BoneChannel = !string.IsNullOrWhiteSpace(boneChannel) ? boneChannel.Trim() : DefaultChannel;
+            options.BoneName = boneName;
+            options.Rotation = rotation;
+            options.Scale = scale;
+            options.Color = color;
+            options.VariantId = variantId;
+            return Mote_Skeleton.CreateAndSpawn(effectDef, null, in options);
         }
 
         public static Mote_Skeleton SpawnEffectAttached(string effectDefName, Thing target)
@@ -489,18 +439,16 @@ namespace SpriteEvo
             {
                 return controller.GetAnimation(track);
             }
-            if (track == 0)
-            {
-                CompSkeletonBase comp = GetSkeletonCompBase(thing, channel);
-                return comp != null && comp.ActiveSkeletonDef != null ? comp.CurrentAnimation : null;
-            }
-            return null;
+            CompSkeletonBase comp = GetSkeletonCompBase(thing, channel);
+            return comp?.GetAnimation(track);
         }
 
         // 等待实体指定通道和轨道上的动画播放完成。
         public static EvoTask WaitSkeletonAnimationComplete(this Thing thing, string channel, int track, string animationName, CancellationToken cancellationToken)
         {
-            if (!TryEnsureSkeleton(thing, channel, out ISkeletonController controller)) return EvoTask.CompletedTask;
+            if (cancellationToken.IsCancellationRequested) return EvoTask.FromCanceled(cancellationToken);
+            ArgumentOutOfRangeException.ThrowIfNegative(track);
+            if (!TryEnsureSkeleton(thing, channel, out ISkeletonController controller)) return EvoTask.FromCanceled();
 
             return controller.WaitAnimationComplete(track, animationName, cancellationToken);
         }

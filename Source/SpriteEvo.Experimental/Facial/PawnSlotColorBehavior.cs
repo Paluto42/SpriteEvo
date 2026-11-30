@@ -112,9 +112,9 @@ namespace SpriteEvo.Experimental
 
         async EvoTask RunSyncLoop(BehaviorContext context)
         {
-            while (!DetachToken.IsCancellationRequested)
+            while (!context.DetachToken.IsCancellationRequested)
             {
-                await Delay(pollInterval);
+                await context.Delay(pollInterval);
                 RefreshAllBindings(context, false);
             }
         }

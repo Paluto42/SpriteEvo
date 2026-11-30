@@ -6,6 +6,11 @@ using Verse;
 
 namespace SpriteEvo.Runtime
 {
+    internal interface IAnimationWaitTarget
+    {
+        bool CanWaitForAnimation { get; }
+    }
+
     public static class SkeletonControllerExtensions
     {
         static readonly object pendingCancelGate = new();
@@ -29,13 +34,14 @@ namespace SpriteEvo.Runtime
         // 等待控制器指定轨道上的动画播放完成；必须在主线程发起，后台取消请求会在主线程排空并交付续体。
         public static EvoTask WaitAnimationComplete(this ISkeletonController controller, int track, string animationName, CancellationToken cancellationToken)
         {
+            if (cancellationToken.IsCancellationRequested) return EvoTask.FromCanceled(cancellationToken);
+            ArgumentOutOfRangeException.ThrowIfNegative(track);
+            if (controller == null) return EvoTask.FromCanceled();
             if (!UnityData.IsInMainThread)
             {
                 throw new InvalidOperationException("WaitAnimationComplete must start on the main thread.");
             }
-            if (controller == null || track < 0) return EvoTask.CompletedTask;
-            if (cancellationToken.IsCancellationRequested) return EvoTask.FromCanceled(cancellationToken);
-            if (controller is SkeletonAnimatorBase animator && animator.IsDisposed) return EvoTask.FromCanceled();
+            if (controller is IAnimationWaitTarget { CanWaitForAnimation: false }) return EvoTask.FromCanceled();
 
             AnimationCompleteWaiter waiter = new(controller, track, animationName, cancellationToken);
             return waiter.Task;

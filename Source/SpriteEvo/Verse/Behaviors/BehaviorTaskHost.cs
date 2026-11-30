@@ -69,7 +69,7 @@ namespace SpriteEvo.Behaviors
             }
         }
 
-        readonly EvoTaskClock clock = new();
+        readonly EvoTaskLoop loop = new();
         readonly int ownerThread = Environment.CurrentManagedThreadId;
 
         List<Waiter<bool>> completeWaiters;
@@ -81,27 +81,27 @@ namespace SpriteEvo.Behaviors
 
         public CancellationToken DetachToken
         {
-            get { return clock.LifetimeToken; }
+            get { return loop.LifetimeToken; }
         }
 
         public EvoTask NextTick(CancellationToken cancellationToken)
         {
-            return clock.NextTick(cancellationToken);
+            return loop.NextTick(cancellationToken);
         }
 
         public EvoTask Delay(float seconds, CancellationToken cancellationToken)
         {
-            return clock.Delay(seconds, cancellationToken);
+            return loop.Delay(seconds, cancellationToken);
         }
 
         public EvoTask Delay(EvoTaskState state, string timerKey, float defaultSeconds, CancellationToken cancellationToken)
         {
-            return clock.Delay(state, timerKey, defaultSeconds, cancellationToken);
+            return loop.Delay(state, timerKey, defaultSeconds, cancellationToken);
         }
 
         public EvoTask WaitUntil(Func<bool> predicate, CancellationToken cancellationToken)
         {
-            return clock.WaitUntil(predicate, cancellationToken);
+            return loop.WaitUntil(predicate, cancellationToken);
         }
 
         public EvoTask WaitComplete(int track, string animationName, CancellationToken cancellationToken)
@@ -111,6 +111,7 @@ namespace SpriteEvo.Behaviors
                 return EvoTask.FromCanceled(token);
             }
 
+            ArgumentOutOfRangeException.ThrowIfNegative(track);
             return Add(ref completeWaiters, track, animationName, cancellationToken).Task;
         }
 
@@ -179,7 +180,7 @@ namespace SpriteEvo.Behaviors
 
         public void Tick(float deltaSeconds)
         {
-            clock.Tick(deltaSeconds);
+            loop.Tick(deltaSeconds);
             if (Volatile.Read(ref externalCancellationRequested) == 0) return;
             Volatile.Write(ref externalCancellationRequested, 0);
             DispatchCanceled(null);
@@ -288,7 +289,7 @@ namespace SpriteEvo.Behaviors
             List<Exception> errors = null;
             try
             {
-                clock.CancelAll();
+                loop.CancelAll();
             }
             catch (Exception exception)
             {
@@ -305,7 +306,7 @@ namespace SpriteEvo.Behaviors
             }
             finally
             {
-                clock.Dispose();
+                loop.Dispose();
             }
         }
 
@@ -313,7 +314,7 @@ namespace SpriteEvo.Behaviors
         {
             if (canceled)
             {
-                canceledToken = clock.LifetimeToken;
+                canceledToken = loop.LifetimeToken;
                 return true;
             }
 

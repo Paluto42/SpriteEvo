@@ -7,6 +7,25 @@ namespace SpriteEvo
     // 地图 Spine 特效生成参数结构体，用于替代多位置参数并支持覆写循环、变体与骨骼跟随。
     public struct EffectSpawnOptions
     {
+        readonly bool initialized;
+
+        // 三个负零仍是数值零，旧调用方可照常读字段；显式写入 Vector3.zero 会改为正零。
+        public EffectSpawnOptions()
+        {
+            initialized = true;
+            WorldPosition = new Vector3(-0f, -0f, -0f);
+        }
+
+        internal readonly bool HasWorldPosition
+        {
+            get
+            {
+                if (WorldPosition != Vector3.zero) return true;
+                // default 和旧程序集的零初始化不调用构造函数，仍按未指定位置处理。
+                return initialized && !(float.IsNegative(WorldPosition.x) && float.IsNegative(WorldPosition.y) && float.IsNegative(WorldPosition.z));
+            }
+        }
+
         // 初始世界坐标（当指定 AttachTarget 时若未手动设置，将自动解析目标位置）。
         public Vector3 WorldPosition;
 
@@ -57,7 +76,7 @@ namespace SpriteEvo
         {
             return new EffectSpawnOptions
             {
-                WorldPosition = worldPosition,
+                WorldPosition = worldPosition == Vector3.zero ? Vector3.zero : worldPosition,
                 Scale = 1f,
                 Color = UnityEngine.Color.white
             };

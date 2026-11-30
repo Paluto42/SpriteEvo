@@ -62,7 +62,8 @@
 
   <!--
     Optional: single-Def multi-model variants (deterministic weighted selection by thingIDNumber;
-    variants without <asset> inherit the top-level <asset>; weight = 0 is code-only, negative weight is invalid)
+    variants without <asset> inherit the top-level <asset>)
+    weight = 0 不参与加权抽取，但作为唯一变体仍会被回退选中；负权重无效。
 
   <SpriteEvo.SpineSkeletonDef>
     <defName>Example_VariantPawnSkeleton</defName>

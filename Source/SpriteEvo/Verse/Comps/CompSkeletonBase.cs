@@ -9,7 +9,7 @@ using Verse;
 namespace SpriteEvo
 {
     // 骨骼组件公共基类（外部 Mod 请继承 CompSkeletonPawn 或 CompSkeletonDirect，不要直接继承本类）。
-    public abstract partial class CompSkeletonBase : ThingComp, ISkeletonController, ISkeletonRenderEffectController, ISkeletonPhysicsController, ISceneResettable
+    public abstract partial class CompSkeletonBase : ThingComp, ISkeletonController, IAnimationWaitTarget, ISkeletonRenderEffectController, ISkeletonPhysicsController, ISceneResettable
     {
         internal readonly SkeletonCompState state;
         internal SkeletonHostRecord hostRecord;
@@ -76,6 +76,8 @@ namespace SpriteEvo
         public bool FlipX => HasLiveAnimator() ? hostRecord.Animator.FlipX : state.activeFlipX;
 
         public SkeletonRenderEffect MapEffect => state.activeMapEffect;
+
+        bool IAnimationWaitTarget.CanWaitForAnimation => ActiveSkeletonDef != null && !isDestroyed && !isReleasing && detachDepth == 0;
 
         internal SkeletonHostRecord HostRecord => hostRecord;
 
@@ -227,7 +229,6 @@ namespace SpriteEvo
         public override void PostDestroy(DestroyMode mode, Map previousMap)
         {
             isDestroyed = true;
-            SkeletonControllerExtensions.CancelWaitersForController(this);
             using (SkeletonCommitGuard.Enter(ref commitSerial, ref isReleasing))
             {
                 ReleaseInstance(true);
@@ -253,7 +254,6 @@ namespace SpriteEvo
 
         void ISceneResettable.ReleaseForSceneChange()
         {
-            SkeletonControllerExtensions.CancelWaitersForController(this);
             using (SkeletonCommitGuard.Enter(ref commitSerial, ref isReleasing))
             {
                 try
@@ -943,6 +943,7 @@ namespace SpriteEvo
             detachDepth++;
             try
             {
+                SkeletonControllerExtensions.CancelWaitersForController(this);
                 runner?.Detach();
             }
             finally

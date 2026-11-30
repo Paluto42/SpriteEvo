@@ -477,7 +477,7 @@ namespace SpriteEvo
                 yield return error;
             }
 
-            if (!HasVariants && asset == null)
+            if (!HasVariants && asset == null && RequiresPrimaryAsset(animatorClass))
             {
                 yield return $"{defName}: asset cannot be null when variants is empty.";
             }
@@ -511,9 +511,9 @@ namespace SpriteEvo
                     {
                         yield return $"{defName}: duplicate variant id '{variant.id}'.";
                     }
-                    if (variant.asset == null && asset == null && (variant.facingAssets == null || !variant.facingAssets.HasAny))
+                    if (variant.asset == null && asset == null && RequiresPrimaryAsset(variant.animatorClass ?? animatorClass))
                     {
-                        yield return $"{defName}: variant '{variantLabel}' requires a non-null asset (or top-level asset / facingAssets).";
+                        yield return $"{defName}: variant '{variantLabel}' requires a primary asset on the variant or the parent Def; facingAssets do not replace it.";
                     }
                     if (!float.IsFinite(variant.weight) || variant.weight < 0f)
                     {
@@ -672,6 +672,12 @@ namespace SpriteEvo
                     }
                 }
             }
+        }
+
+        static bool RequiresPrimaryAsset(Type animatorType)
+        {
+            return animatorType == null || animatorType == typeof(SingleSkeletonAnimator) ||
+                animatorType == typeof(MultiFaceSkeletonAnimator) || animatorType == typeof(FacingAnimSkeletonAnimator);
         }
 
         static IEnumerable<string> ValidateSlotSettings(string defName, string label, List<SlotSetting> slotSettings)

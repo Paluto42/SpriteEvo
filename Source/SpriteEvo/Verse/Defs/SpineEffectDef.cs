@@ -50,7 +50,7 @@ namespace SpriteEvo
             }
             if (destroyOnComplete && solidTime < 0f && ResolveLoop(null) && (behaviors == null || behaviors.Count == 0))
             {
-                yield return $"{defName}: loop=true with destroyOnComplete=true and solidTime<0 will never complete; set loop=false or configure solidTime.";
+                yield return $"{defName}: loop=true with destroyOnComplete=true and solidTime<0 ends the effect on the first completed loop; set destroyOnComplete=false to keep looping and configure a separate finish condition.";
             }
 
             if (!float.IsFinite(altitudeOffset))

@@ -13,7 +13,7 @@ SpriteEvo (动画革命) 是面向 RimWorld 玩家与模组作者的 Spine 2D �
 - 需要在 IMGUI界面 或 3D空间 中绘制、显示美观的 Spine 模型
 - 想要直接使用 Spine 模型代替 静态角色贴图 和 帧动画表现、视觉特效等演出
 - 需要给 Spine 模型添加描边、受击效果、防叠色淡出或其他自定义Shader效果
-- 想用异步脚本写复杂动画状态机与时序流程，而不是手写繁冗的 Tick步进方法
+- 想用异步脚本写复杂动画状态机与时序流程，而不是手写繁冗的 Tick 步进方法
 - 需要在游戏里直接预览模型、试播多轨动画、实时调整偏移
 - 有骨骼动态换装、更换槽位附件、染色或跨 Mod 扩展外观需求
 - 有跨资产借用贴图与蒙皮网格附件（Attachment）需求
@@ -29,7 +29,8 @@ SpriteEvo (动画革命) 是面向 RimWorld 玩家与模组作者的 Spine 2D �
 - 自带游戏内骨骼检视器，可跟随选中实体或浏览全部 模型Def，实时试播轨道动画、查看骨骼与槽位层级、切换皮肤附件，并查看各阶段的渲染耗时。
 - 对资产使用与管理做了优化，在后台线程解析骨骼并解码图集，在主线程中按需上传到显存；支持配置闲置缓存上限、切换场景时自动释放相关非托管资源。
 
-## 特别说明
+## 说明
+> 本项目为早期 [SpriteEvo - WIP]（1.5 / 1.6）的 1.7 重构版本，无法向下兼容。
 
 ### 为什么是双运行时设计（Spine 3.8 与 4.2）
 
@@ -58,7 +59,7 @@ SpriteEvo 同时内置 Spine 3.8 与 4.2 两套原生运行时，而不是通过
 1. 在 `About/About.xml` 中将 `Paluto22.SpriteEvo` 设为前置依赖并排在其后加载。
 2. 编写 C# 扩展时从发行包（Releases 或创意工坊目录）的 `1.7/Assemblies/` 中引用 `SpriteEvo.dll`、`SpriteEvo.Core.dll`、`SpriteEvo.Base.dll`（勿随下游 Mod 重复分发），并按常规 RimWorld 1.7 Mod 项目引用游戏目录下的 `Assembly-CSharp.dll` 与 `UnityStubs.dll`（调用 `SkeletonDraw` 或底层图形接口时一并引用 `Waylith.dll`）。
 3. 在 XML 中使用完整类名声明资源与预设（`<SpriteEvo.SpineAssetDef>`、`<SpriteEvo.SpineSkeletonDef>`、`<SpriteEvo.SpineEffectDef>`），并在目标 `ThingDef` 的 `<comps>` 中挂载 `SpriteEvo.CompProperties_SkeletonPawn` 或 `CompProperties_SkeletonDirect`。可参考 [Main/Examples](Main/Examples/) 里的示例模板或 [使用指南第 6 节](Docs/Usage.md#6-快速接入示例)。
-4. 在 C# 中通过 `SkeletonUtil` 控制播放、外观、特效或注册全局行为：
+4. 外部逻辑触发一次性动画、外观、特效或向行为发送事件时，直接通过 `SkeletonUtil` 调用；持续的动画状态机与定时异步流程则继承 `SkeletonBehavior` 挂入 Def 的 `<behaviors>`（或用 `RegisterGlobalBehavior` 全局按条件注入），完整多轨状态机与表情示例见 [使用指南第 6.2 节](Docs/Usage.md#62-c-控制与-skeletonbehavior) 与 [FacialExpressionExample.cs](Main/Examples/FacialAnimation/FacialExpressionExample.cs)：
 
 ```csharp
 using SpriteEvo;
@@ -66,15 +67,16 @@ using SpriteEvo;
 pawn.PlaySkeletonAnimation("Attack", false);
 pawn.QueueSkeletonAnimation("Idle", true);
 pawn.SetSkeletonOverlaySkin("MyMod:accessory", "cloak");
+pawn.TriggerSkeletonAction("shock");
 
 if (pawn.Spawned)
 {
     Mote_Skeleton fx = SkeletonUtil.SpawnEffect("MyMod_SlashEffect", pawn.Map, pawn.DrawPos);
 }
 
-// 全局注入行为，不匹配返回 null 跳过
+// 全局注入状态机 / 行为，不匹配返回 null 跳过
 SkeletonUtil.RegisterGlobalBehavior(static ctx =>
-    ctx.Controller.HasAnimation("IdleOverlay") ? new MyOverlayBehavior() : null);
+    ctx.Controller.HasAnimation("blink") ? new PawnMoodBlinkBehavior() : null);
 ```
 
 > **注意**
@@ -93,6 +95,5 @@ SkeletonUtil.RegisterGlobalBehavior(static ctx =>
 
 作者：Paluto22（GitHub：[Paluto42](https://github.com/Paluto42/SpriteEvo)） · [提交 Issue](https://github.com/Paluto42/SpriteEvo/issues)
 
-本项目原创代码采用 [CC BY-NC-SA 4.0](LICENSE) 许可（Copyright (c) 2025-2026 Paluto22）。仅将 `Paluto22.SpriteEvo` 声明为外部前置依赖的独立 Mod 不受本许可的 NC/SA 限制，可自由选择各自的协议方式。内含的 Spine 3.8 / 4.2 运行库及其嵌入组件仍受各自独立许可约束，不适用 CC BY-NC-SA 4.0，详见 [第三方版权声明](Main/3rdParty/NOTICE.md)。
-
-> 说明：本项目为早期 [SpriteEvo - WIP]（RimWorld 1.5 / 1.6）面向 RimWorld 1.7 的 重构版本，无法向下兼容。
+本项目原创代码采用 [CC BY-NC-SA 4.0](LICENSE) 许可。仅将 `Paluto22.SpriteEvo` 声明为外部前置依赖的独立 Mod 不受本许可的 NC/SA 限制，可自由选择各自的协议方式。
+内含的 Spine 3.8 / 4.2 运行库及其嵌入组件仍受各自独立许可约束，不适用 CC BY-NC-SA 4.0，详见 [第三方版权声明](Main/3rdParty/NOTICE.md)。

@@ -10,7 +10,7 @@ using Verse.Sound;
 
 namespace SpriteEvo
 {
-    public class Mote_Skeleton : Mote, ISkeletonController, ISkeletonRenderEffectController, ISkeletonPhysicsController, ISceneResettable
+    public class Mote_Skeleton : Mote, ISkeletonController, IAnimationWaitTarget, ISkeletonRenderEffectController, ISkeletonPhysicsController, ISceneResettable
     {
         readonly Func<bool> drawValidPredicate;
 
@@ -557,11 +557,36 @@ namespace SpriteEvo
 
         #endregion
 
+        bool IAnimationWaitTarget.CanWaitForAnimation => CanControlMainThread;
+
         bool CanControlMainThread => UnityData.IsInMainThread && !isReleased && !Destroyed && animator != null && !animator.IsDisposed;
 
         public static Mote_Skeleton CreateAndSpawn(SpineEffectDef effectDef, Map map, in EffectSpawnOptions options)
         {
-            if (!UnityData.IsInMainThread || effectDef == null || map == null) return null;
+            if (!UnityData.IsInMainThread || effectDef == null) return null;
+
+            Thing target = options.AttachTarget;
+            Vector3 worldPos = options.WorldPosition;
+            if (target != null)
+            {
+                if (target.Destroyed || !target.Spawned) return null;
+
+                map ??= target.Map;
+                if (!options.HasWorldPosition)
+                {
+                    Vector3 anchor = SkeletonUtil.TryResolveEffectAnchor(target, options.BoneChannel, options.BoneName, options.AttachPoint, out Vector3 resolved)
+                        ? resolved
+                        : target.DrawPos;
+                    worldPos = anchor + options.AttachOffset;
+                }
+            }
+
+            return SpawnAtResolvedPosition(effectDef, map, worldPos, in options);
+        }
+
+        internal static Mote_Skeleton SpawnAtResolvedPosition(SpineEffectDef effectDef, Map map, Vector3 worldPos, in EffectSpawnOptions options)
+        {
+            if (!UnityData.IsInMainThread || map == null || effectDef == null) return null;
 
             string variantId = options.VariantId;
             if (!string.IsNullOrEmpty(variantId) && effectDef.ResolveVariant(variantId) == null)
@@ -570,7 +595,6 @@ namespace SpriteEvo
                 return null;
             }
 
-            Vector3 worldPos = options.WorldPosition;
             Thing attachTarget = options.AttachTarget;
             IntVec3 cell = worldPos.ToIntVec3();
             if (!cell.InBounds(map)) return null;
@@ -620,6 +644,8 @@ namespace SpriteEvo
                 if (!mote.InitializeSkeleton(options.Animation, options.Loop)) return null;
 
                 GenSpawn.Spawn(mote, cell, map);
+                // 原版 Mote.SpawnSetup 会把零坐标改到所在格的高度，这里保留调用方的出生点。
+                if (worldPos == Vector3.zero) mote.exactPosition = worldPos;
                 if (effectDef.soundOnSpawn != null)
                 {
                     effectDef.soundOnSpawn.PlayOneShot(new TargetInfo(cell, map));

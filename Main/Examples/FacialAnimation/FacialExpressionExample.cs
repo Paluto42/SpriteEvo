@@ -10,7 +10,7 @@
 //    并可选配 <rules> 按 Job、Thought、征召、精神崩溃、意识、疼痛等条件按优先级叠加到不同轨或皮肤层：
 //      <behaviors>
 //        <li Class="SpriteEvo.Experimental.FacialExpressionBehavior">
-//          <blinkAnimation>blink</blinkAnimation>
+//          <blinkAnimation>Blink</blinkAnimation>
 //          <happyAnimation>happy</happyAnimation>
 //          <sadAnimation>sad</sadAnimation>
 //          <rules>
@@ -48,10 +48,8 @@ using Verse;
 
 namespace MyMod.FacialExpression
 {
-    /// <summary>
-    /// 示例 A：启动时按需全局注册试验性面部表情行为。
-    /// 仅对存在对应眨眼动画或表情皮肤的 Pawn 生效，避免干扰其他模组骨架。
-    /// </summary>
+    // 示例 A：全局工厂只筛选和创建行为，异步任务在行为的 OnAttach 中启动。
+    // 仅对存在对应眨眼动画或表情皮肤的 Pawn 生效，避免干扰其他模组骨架。
     [StaticConstructorOnStartup]
     public static class CustomFacialBootstrap
     {
@@ -64,7 +62,14 @@ namespace MyMod.FacialExpression
                 bool supportsFace = context.Controller.HasAnimation("Blink") ||
                     context.Controller.HasSkin("face/happy") ||
                     context.Controller.HasSkin("face/sad");
-                return supportsFace ? new CustomFacialExpressionBehavior() : null;
+                if (!supportsFace) return null;
+
+                return new CustomFacialExpressionBehavior
+                {
+                    blinkAnimation = "Blink",
+                    happySkin = "face/happy",
+                    sadSkin = "face/sad"
+                };
             });
         }
     }

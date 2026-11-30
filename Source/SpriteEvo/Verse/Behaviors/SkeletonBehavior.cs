@@ -68,101 +68,11 @@ namespace SpriteEvo.Behaviors
             yield break;
         }
 
-        protected EvoTask NextTick()
-        {
-            return NextTick(CancellationToken.None);
-        }
-
-        protected EvoTask NextTick(CancellationToken cancellationToken)
-        {
-            if (isDetached) return EvoTask.FromCanceled(DetachToken);
-
-            return GetOrCreateTaskHost().NextTick(cancellationToken);
-        }
-
-        protected EvoTask Delay(float seconds)
-        {
-            return Delay(seconds, CancellationToken.None);
-        }
-
-        protected EvoTask Delay(float seconds, CancellationToken cancellationToken)
-        {
-            if (isDetached) return EvoTask.FromCanceled(DetachToken);
-
-            return GetOrCreateTaskHost().Delay(seconds, cancellationToken);
-        }
-
-        protected EvoTask Delay(EvoTaskState state, string timerKey, float defaultSeconds)
-        {
-            return Delay(state, timerKey, defaultSeconds, CancellationToken.None);
-        }
-
-        protected EvoTask Delay(EvoTaskState state, string timerKey, float defaultSeconds, CancellationToken cancellationToken)
-        {
-            if (isDetached) return EvoTask.FromCanceled(DetachToken);
-
-            return GetOrCreateTaskHost().Delay(state, timerKey, defaultSeconds, cancellationToken);
-        }
-
-        protected EvoTask WaitComplete(int track)
-        {
-            return WaitComplete(track, null, CancellationToken.None);
-        }
-
-        protected EvoTask WaitComplete(int track, CancellationToken cancellationToken)
-        {
-            return WaitComplete(track, null, cancellationToken);
-        }
-
-        protected EvoTask WaitComplete(int track, string animationName)
-        {
-            return WaitComplete(track, animationName, CancellationToken.None);
-        }
-
-        protected EvoTask WaitComplete(int track, string animationName, CancellationToken cancellationToken)
-        {
-            if (isDetached) return EvoTask.FromCanceled(DetachToken);
-
-            return GetOrCreateTaskHost().WaitComplete(track, animationName, cancellationToken);
-        }
-
-        protected EvoTask<SkeletonEventData> WaitEvent(string eventName)
-        {
-            return WaitEvent(eventName, CancellationToken.None);
-        }
-
-        protected EvoTask<SkeletonEventData> WaitEvent(string eventName, CancellationToken cancellationToken)
-        {
-            if (isDetached) return EvoTask.FromCanceled<SkeletonEventData>(DetachToken);
-
-            return GetOrCreateTaskHost().WaitEvent(eventName, cancellationToken);
-        }
-
-        protected EvoTask<SkeletonAction> WaitAction(string actionId)
-        {
-            return WaitAction(actionId, CancellationToken.None);
-        }
-
-        protected EvoTask<SkeletonAction> WaitAction(string actionId, CancellationToken cancellationToken)
-        {
-            if (isDetached) return EvoTask.FromCanceled<SkeletonAction>(DetachToken);
-
-            return GetOrCreateTaskHost().WaitAction(actionId, cancellationToken);
-        }
-
-        protected EvoTask WaitUntil(Func<bool> predicate)
-        {
-            return WaitUntil(predicate, CancellationToken.None);
-        }
-
-        protected EvoTask WaitUntil(Func<bool> predicate, CancellationToken cancellationToken)
-        {
-            if (isDetached) return EvoTask.FromCanceled(DetachToken);
-
-            return GetOrCreateTaskHost().WaitUntil(predicate, cancellationToken);
-        }
+        internal bool IsDetached => isDetached;
 
         internal BehaviorTaskHost TaskHost => taskHost;
+
+        internal CancellationToken InternalDetachToken => DetachToken;
 
         internal void InternalBeginAttach()
         {
@@ -189,7 +99,7 @@ namespace SpriteEvo.Behaviors
             }
         }
 
-        BehaviorTaskHost GetOrCreateTaskHost()
+        internal BehaviorTaskHost GetOrCreateTaskHost()
         {
             taskHost ??= new BehaviorTaskHost();
             return taskHost;

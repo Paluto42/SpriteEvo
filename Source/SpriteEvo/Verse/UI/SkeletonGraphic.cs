@@ -18,7 +18,7 @@ namespace SpriteEvo.UI
         bool premultipliedAlpha,
         Color32 darkColor);
 
-    public partial class SkeletonGraphic : ISkeletonController, ISkeletonPhysicsController, IDisposable, ISceneResettable
+    public partial class SkeletonGraphic : ISkeletonController, IAnimationWaitTarget, ISkeletonPhysicsController, IDisposable, ISceneResettable
     {
         // 单批次顶点上限（16384 个三角形），防止外部 UI 框架 16-bit 索引缓冲溢出或截断。
         const int MaxVerticesPerChunk = 49152;
@@ -632,13 +632,24 @@ namespace SpriteEvo.UI
             disposed = true;
             bindingSerial++;
             commitSerial++;
-            ReleaseInstance();
+            try
+            {
+                ReleaseInstance();
+            }
+            finally
+            {
+                completedHandlers = null;
+                eventHandlers = null;
+                eventDataHandlers = null;
+            }
             tmpVertices.Clear();
             tmpApparelSkins.Clear();
             tmpOverlayLayers.Clear();
         }
 
         #region ISkeletonController 公开转发
+
+        bool IAnimationWaitTarget.CanWaitForAnimation => CanControlMainThread;
 
         bool CanControlMainThread
         {
@@ -1053,9 +1064,6 @@ namespace SpriteEvo.UI
             explicitAttachments?.Clear();
             explicitSlotColors?.Clear();
             SkeletonControllerExtensions.CancelWaitersForController(this);
-            completedHandlers = null;
-            eventHandlers = null;
-            eventDataHandlers = null;
 
             if (oldHandle != null)
             {

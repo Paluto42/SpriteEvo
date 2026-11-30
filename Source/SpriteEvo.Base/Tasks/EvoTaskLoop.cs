@@ -5,12 +5,13 @@ using System.Threading;
 namespace SpriteEvo.Threading
 {
     // 内部等待列表与对象池无锁且非线程安全；所有注册与 Tick 必须在主线程调用。
-    public sealed class EvoTaskClock : IDisposable
+    public sealed class EvoTaskLoop : IDisposable
     {
         enum WaitKind : byte
         {
             NextTick,
             Delay,
+            DelayTicks,
             WaitUntil
         }
 
@@ -28,6 +29,7 @@ namespace SpriteEvo.Threading
             public Exception Error;
 
             public float RemainingSeconds;
+            public int RemainingTicks;
             public Func<bool> Predicate;
             public EvoTaskState State;
             public string TimerKey;
@@ -46,6 +48,7 @@ namespace SpriteEvo.Threading
                 Source = default;
                 OwnerThread = 0;
                 RemainingSeconds = 0f;
+                RemainingTicks = 0;
                 Predicate = null;
                 State = null;
                 TimerKey = null;
@@ -91,7 +94,7 @@ namespace SpriteEvo.Threading
         {
             if (TryGetCanceled(cancellationToken, out EvoTask canceled)) return canceled;
 
-            return Enqueue(WaitKind.NextTick, 0f, null, null, null, cancellationToken);
+            return Enqueue(WaitKind.NextTick, 0f, 0, null, null, null, cancellationToken);
         }
 
         public EvoTask Delay(float seconds)
@@ -105,7 +108,21 @@ namespace SpriteEvo.Threading
 
             if (!float.IsFinite(seconds) || seconds <= 0f) return EvoTask.CompletedTask;
 
-            return Enqueue(WaitKind.Delay, seconds, null, null, null, cancellationToken);
+            return Enqueue(WaitKind.Delay, seconds, 0, null, null, null, cancellationToken);
+        }
+
+        public EvoTask DelayTicks(int ticks)
+        {
+            return DelayTicks(ticks, CancellationToken.None);
+        }
+
+        public EvoTask DelayTicks(int ticks, CancellationToken cancellationToken)
+        {
+            if (TryGetCanceled(cancellationToken, out EvoTask canceled)) return canceled;
+
+            if (ticks <= 0) return EvoTask.CompletedTask;
+
+            return Enqueue(WaitKind.DelayTicks, 0f, ticks, null, null, null, cancellationToken);
         }
 
         public EvoTask Delay(EvoTaskState state, string timerKey, float defaultSeconds)
@@ -131,7 +148,7 @@ namespace SpriteEvo.Threading
             }
 
             state.SetRemaining(timerKey, remaining);
-            return Enqueue(WaitKind.Delay, remaining, null, state, timerKey, cancellationToken);
+            return Enqueue(WaitKind.Delay, remaining, 0, null, state, timerKey, cancellationToken);
         }
 
         public EvoTask WaitUntil(Func<bool> predicate)
@@ -148,7 +165,7 @@ namespace SpriteEvo.Threading
 
             if (ready) return EvoTask.CompletedTask;
 
-            return Enqueue(WaitKind.WaitUntil, 0f, predicate, null, null, cancellationToken);
+            return Enqueue(WaitKind.WaitUntil, 0f, 0, predicate, null, null, cancellationToken);
         }
 
         public void Tick(float deltaSeconds)
@@ -182,6 +199,10 @@ namespace SpriteEvo.Threading
                                     {
                                         entry.State?.SetRemaining(entry.TimerKey, entry.RemainingSeconds);
                                     }
+                                    break;
+                                case WaitKind.DelayTicks:
+                                    entry.RemainingTicks--;
+                                    finished = entry.RemainingTicks <= 0;
                                     break;
                                 case WaitKind.WaitUntil:
                                     finished = entry.Predicate();
@@ -326,7 +347,7 @@ namespace SpriteEvo.Threading
             return false;
         }
 
-        EvoTask Enqueue(WaitKind kind, float remainingSeconds, Func<bool> predicate, EvoTaskState taskState, string timerKey, CancellationToken cancellationToken)
+        EvoTask Enqueue(WaitKind kind, float remainingSeconds, int remainingTicks, Func<bool> predicate, EvoTaskState taskState, string timerKey, CancellationToken cancellationToken)
         {
             TaskCompletion<bool> source = TaskCompletion<bool>.Rent();
             WaitEntry entry = WaitEntry.Rent();
@@ -334,6 +355,7 @@ namespace SpriteEvo.Threading
             entry.Source = source;
             entry.Cancellation = cancellationToken;
             entry.RemainingSeconds = remainingSeconds;
+            entry.RemainingTicks = remainingTicks;
             entry.Predicate = predicate;
             entry.State = taskState;
             entry.TimerKey = timerKey;

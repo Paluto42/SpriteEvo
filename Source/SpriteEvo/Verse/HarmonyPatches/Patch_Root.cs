@@ -1,5 +1,7 @@
 using HarmonyLib;
 using SpriteEvo.Runtime;
+using SpriteEvo.Threading;
+using UnityEngine;
 using Verse;
 
 namespace SpriteEvo.HarmonyPatches
@@ -11,6 +13,7 @@ namespace SpriteEvo.HarmonyPatches
         static void Postfix_Update()
         {
             SkeletonControllerExtensions.DrainPendingCancellations();
+            EvoTaskVerseRuntime.TickRealTime(Time.unscaledDeltaTime);
         }
     }
 }

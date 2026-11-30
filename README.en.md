@@ -30,8 +30,9 @@ This project is built for RimWorld mod authors who need:
 - Includes an in-game Skeleton Inspector to follow selected map entities or browse all loaded model Defs, test track animations, inspect bone and slot hierarchies, switch skins and attachments, and monitor per-stage render timings.
 - Optimized asset management with background-thread skeleton parsing and atlas decoding, on-demand main-thread GPU upload, configurable idle cache limits, and automatic release of unmanaged rendering resources on scene changes.
 
-## Special Notes
+## Notes
 
+> This project is a RimWorld 1.7 rewrite succeeding the earlier [SpriteEvo - WIP] (1.5 / 1.6) and is not backward-compatible.
 ### Why Dual Runtimes (Spine 3.8 and 4.2)
 
 SpriteEvo bundles both the Spine 3.8 and 4.2 runtimes natively rather than converting 3.8 assets up to 4.2:
@@ -59,7 +60,7 @@ In-game, open `Options -> Mod Settings -> SpriteEvo` to adjust the idle skeleton
 1. Declare `Paluto22.SpriteEvo` as a dependency and load after it in `About/About.xml`.
 2. For C# extensions, reference `SpriteEvo.dll`, `SpriteEvo.Core.dll`, and `SpriteEvo.Base.dll` from `1.7/Assemblies/` in the release package (Releases or Steam Workshop folder; do not redistribute them inside your mod), together with the game's `Assembly-CSharp.dll` and `UnityStubs.dll` (plus `Waylith.dll` if calling `SkeletonDraw` or low-level rendering APIs).
 3. Declare assets and presets in XML using full type names (`<SpriteEvo.SpineAssetDef>`, `<SpriteEvo.SpineSkeletonDef>`, `<SpriteEvo.SpineEffectDef>`), and attach `SpriteEvo.CompProperties_SkeletonPawn` or `CompProperties_SkeletonDirect` in the target `ThingDef`'s `<comps>`. See [Main/Examples](Main/Examples/) for XML templates or [Usage Guide Section 6](Docs/Usage.md#6-快速接入示例) *(Chinese)*.
-4. Control playback, appearance, effects, or register global behaviors in C# via `SkeletonUtil`:
+4. Use `SkeletonUtil` for one-shot playback, appearance changes, effects, or sending action triggers from external code. For continuous animation state machines and timed async flows, subclass `SkeletonBehavior` and attach it under `<behaviors>` on your Def (or inject globally via `RegisterGlobalBehavior`); see [Usage Guide Section 6.2](Docs/Usage.md#62-c-控制与-skeletonbehavior) *(Chinese)* and [FacialExpressionExample.cs](Main/Examples/FacialAnimation/FacialExpressionExample.cs) for complete multi-track state machine and expression examples:
 
 ```csharp
 using SpriteEvo;
@@ -67,15 +68,16 @@ using SpriteEvo;
 pawn.PlaySkeletonAnimation("Attack", false);
 pawn.QueueSkeletonAnimation("Idle", true);
 pawn.SetSkeletonOverlaySkin("MyMod:accessory", "cloak");
+pawn.TriggerSkeletonAction("shock");
 
 if (pawn.Spawned)
 {
     Mote_Skeleton fx = SkeletonUtil.SpawnEffect("MyMod_SlashEffect", pawn.Map, pawn.DrawPos);
 }
 
-// Inject a global behavior; return null to skip
+// Inject a state machine / behavior globally; return null to skip
 SkeletonUtil.RegisterGlobalBehavior(static ctx =>
-    ctx.Controller.HasAnimation("IdleOverlay") ? new MyOverlayBehavior() : null);
+    ctx.Controller.HasAnimation("blink") ? new PawnMoodBlinkBehavior() : null);
 ```
 
 > **Notes**
@@ -94,6 +96,5 @@ SkeletonUtil.RegisterGlobalBehavior(static ctx =>
 
 Author: Paluto22 (GitHub: [Paluto42](https://github.com/Paluto42/SpriteEvo)) · [Issues](https://github.com/Paluto42/SpriteEvo/issues)
 
-Original SpriteEvo code is licensed under [CC BY-NC-SA 4.0](LICENSE) (Copyright (c) 2025-2026 Paluto22). Independent RimWorld mods that merely declare `Paluto22.SpriteEvo` as an external dependency are not restricted by the NC/SA terms and may choose their own license or funding model. Bundled Spine 3.8 / 4.2 runtimes and their embedded components remain under their own licenses rather than CC BY-NC-SA 4.0; see [Third-Party Notices](Main/3rdParty/NOTICE.md).
-
-> Note: This project is a RimWorld 1.7 rewrite succeeding the earlier [SpriteEvo - WIP](https://steamcommunity.com/sharedfiles/filedetails/?id=3464363197) (RimWorld 1.5 / 1.6) and is not backward-compatible.
+Original SpriteEvo code is licensed under [CC BY-NC-SA 4.0](LICENSE). Independent RimWorld mods that merely declare `Paluto22.SpriteEvo` as an external dependency are not restricted by the NC/SA terms and may choose their own license or funding model. 
+Bundled Spine 3.8 / 4.2 runtimes and their embedded components remain under their own licenses rather than CC BY-NC-SA 4.0; see [Third-Party Notices](Main/3rdParty/NOTICE.md).
