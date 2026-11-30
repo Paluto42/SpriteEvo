@@ -504,11 +504,51 @@ namespace SpriteEvo
             }
         }
 
+        internal class VariantAppearance
+        {
+            internal string skin;
+            internal bool skinExplicitlySet;
+            internal float timeScale;
+            internal bool lastHorizontalWest;
+            internal List<SavedOverlaySkin> rejectedLayers;
+            internal List<KeyValuePair<string, string>> rejectedAttachments;
+            internal List<SavedExternalAttachment> rejectedExternal;
+            internal List<KeyValuePair<string, Color>> rejectedColors;
+
+            internal VariantAppearance(SkeletonCompState state)
+            {
+                skin = state.activeSkin;
+                skinExplicitlySet = state.skinExplicitlySet;
+                timeScale = state.activeTimeScale;
+                lastHorizontalWest = state.lastHorizontalWest;
+            }
+
+            internal void ApplyTo(SkeletonCompState state)
+            {
+                state.activeSkin = skin;
+                state.skinExplicitlySet = skinExplicitlySet;
+                state.activeTimeScale = timeScale;
+                state.lastHorizontalWest = lastHorizontalWest;
+                RemoveRejected(state.activeOverlaySkins, rejectedLayers);
+                RemoveRejected(state.activeAttachments, rejectedAttachments);
+                RemoveRejected(state.activeExternalAttachments, rejectedExternal);
+                RemoveRejected(state.activeSlotColors, rejectedColors);
+            }
+
+            static void RemoveRejected<T>(ICollection<T> original, List<T> rejected)
+            {
+                if (rejected == null || original == null) return;
+                foreach (T item in rejected)
+                {
+                    original.Remove(item);
+                }
+            }
+        }
+
         // 热切换变体时按新模型骨骼拓扑过滤外观，仅迁移显式覆写的皮肤/倍速与兼容附件、槽位染色。
         internal void FilterAndApplyStateForVariant(
             SkeletonAnimatorBase animator,
-            SpineSkeletonDef def,
-            string variantId)
+            VariantAppearance prepared)
         {
             if (animator == null) return;
 
@@ -521,8 +561,8 @@ namespace SpriteEvo
             }
             else
             {
-                activeSkin = animator.CurrentSkin;
-                skinExplicitlySet = false;
+                prepared.skin = animator.CurrentSkin;
+                prepared.skinExplicitlySet = false;
             }
 
             if (activeOverlaySkins != null && activeOverlaySkins.Count > 0)
@@ -535,7 +575,7 @@ namespace SpriteEvo
                         string.IsNullOrEmpty(entry.skin) ||
                         !animator.SetOverlaySkin(entry.key, entry.skin, entry.order))
                     {
-                        activeOverlaySkins.RemoveAt(index);
+                        (prepared.rejectedLayers ??= []).Add(entry);
                     }
                 }
             }
@@ -549,7 +589,7 @@ namespace SpriteEvo
             }
             else
             {
-                activeTimeScale = animator.TimeScale;
+                prepared.timeScale = animator.TimeScale;
             }
 
             animator.SetFlipX(activeFlipX);
@@ -557,42 +597,24 @@ namespace SpriteEvo
 
             if (activeAttachments != null && activeAttachments.Count > 0)
             {
-                List<string> staleSlots = null;
                 foreach (KeyValuePair<string, string> pair in activeAttachments)
                 {
                     if (!animator.SetAttachment(pair.Key, pair.Value))
                     {
-                        staleSlots ??= [];
-                        staleSlots.Add(pair.Key);
-                    }
-                }
-                if (staleSlots != null)
-                {
-                    for (int index = 0; index < staleSlots.Count; index++)
-                    {
-                        activeAttachments.Remove(staleSlots[index]);
+                        (prepared.rejectedAttachments ??= []).Add(pair);
                     }
                 }
             }
 
-            ApplySavedExternalAttachmentsForVariant(animator);
+            ApplySavedExternalAttachmentsForVariant(animator, prepared);
 
             if (activeSlotColors != null && activeSlotColors.Count > 0)
             {
-                List<string> staleSlots = null;
                 foreach (KeyValuePair<string, Color> pair in activeSlotColors)
                 {
                     if (!SkeletonHostUtil.IsFiniteColor(pair.Value) || !animator.SetSlotColor(pair.Key, pair.Value))
                     {
-                        staleSlots ??= [];
-                        staleSlots.Add(pair.Key);
-                    }
-                }
-                if (staleSlots != null)
-                {
-                    for (int index = 0; index < staleSlots.Count; index++)
-                    {
-                        activeSlotColors.Remove(staleSlots[index]);
+                        (prepared.rejectedColors ??= []).Add(pair);
                     }
                 }
             }
@@ -626,7 +648,10 @@ namespace SpriteEvo
 
                 if (hasCurrent)
                 {
-                    target.RestoreTrack(track, resolvedBuffer, true);
+                    if (!target.RestoreTrack(track, resolvedBuffer, true))
+                    {
+                        throw new InvalidOperationException($"Backend rejected the migrated entries for track {track}.");
+                    }
                 }
             }
 

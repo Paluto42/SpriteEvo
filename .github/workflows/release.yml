@@ -40,33 +40,39 @@ jobs:
             TAG="$REF_NAME"
           fi
 
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          if ! [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)([0-9A-Za-z.-]*)$ ]]; then
             echo "Invalid release tag format: $TAG"
             exit 1
           fi
 
-          VERSION="${TAG#v}"
-          ABOUT_VERSION=$(sed -n 's|.*<modVersion>\([^<]*\)</modVersion>.*|\1|p' Main/About/About.xml | head -n 1)
-          if [ "$ABOUT_VERSION" != "$VERSION" ]; then
-            echo "Version mismatch: tag=$VERSION, Main/About/About.xml modVersion=$ABOUT_VERSION"
-            exit 1
+          BASE_VERSION="${BASH_REMATCH[1]}"
+          SUFFIX="${BASH_REMATCH[2]}"
+          DISPLAY_VERSION="${TAG#v}"
+          if [ -z "$SUFFIX" ]; then
+            BUILD_VERSION="$BASE_VERSION"
+          elif [[ "$SUFFIX" == -* ]]; then
+            BUILD_VERSION="${BASE_VERSION}${SUFFIX}"
+          else
+            BUILD_VERSION="${BASE_VERSION}-${SUFFIX#.}"
           fi
 
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
-          echo "PKG_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "PKG_VERSION=$BUILD_VERSION" >> "$GITHUB_ENV"
+          echo "MOD_VERSION=$DISPLAY_VERSION" >> "$GITHUB_ENV"
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Building tag=$TAG version=$VERSION"
+          echo "Building tag=$TAG modVersion=$DISPLAY_VERSION buildVersion=$BUILD_VERSION"
 
       - name: Restore & Build Release
         run: |
           dotnet restore SpriteEvo.slnx
-          dotnet build SpriteEvo.slnx -c Release --no-restore -warnaserror -p:Version="$PKG_VERSION"
+          dotnet build SpriteEvo.slnx -c Release --no-restore -warnaserror -p:Version="$PKG_VERSION" -p:InformationalVersion="$MOD_VERSION"
 
       - name: Stage mod package
         run: |
           STAGE="dist/SpriteEvo"
           mkdir -p "$STAGE" artifacts
           cp -r Main/. "$STAGE/"
+          sed -i "s|<modVersion>[^<]*</modVersion>|<modVersion>${MOD_VERSION}</modVersion>|" "$STAGE/About/About.xml"
           rm -f "$STAGE/About/PublishedFileId.txt"
           find "$STAGE" -name '*.pdb' -delete
           cp LICENSE README.md README.en.md "$STAGE/"

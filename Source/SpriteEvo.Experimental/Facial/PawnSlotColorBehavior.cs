@@ -140,30 +140,35 @@ namespace SpriteEvo.Experimental
                     continue;
                 }
 
-                ApplyToBindingSlots(controller, binding, targetColor);
+                hasApplied[index] = ApplyToBindingSlots(controller, binding, targetColor);
+                if (!hasApplied[index]) continue;
                 appliedColors[index] = targetColor;
-                hasApplied[index] = true;
             }
         }
 
-        static void ApplyToBindingSlots(ISkeletonController controller, SlotColorBinding binding, Color color)
+        static bool ApplyToBindingSlots(ISkeletonController controller, SlotColorBinding binding, Color color)
         {
+            bool found = false;
+            bool accepted = true;
             if (!string.IsNullOrEmpty(binding.slot) && controller.HasSlot(binding.slot))
             {
-                controller.SetSlotColor(binding.slot, color);
+                found = true;
+                accepted = controller.SetSlotColor(binding.slot, color);
             }
 
             List<string> extraSlots = binding.slots;
-            if (extraSlots == null) return;
+            if (extraSlots == null) return found && accepted;
 
             for (int index = 0; index < extraSlots.Count; index++)
             {
                 string slotName = extraSlots[index];
                 if (!string.IsNullOrEmpty(slotName) && controller.HasSlot(slotName))
                 {
-                    controller.SetSlotColor(slotName, color);
+                    found = true;
+                    accepted &= controller.SetSlotColor(slotName, color);
                 }
             }
+            return found && accepted;
         }
 
         static Color PickPaletteColor(Pawn pawn, SlotColorBinding binding)

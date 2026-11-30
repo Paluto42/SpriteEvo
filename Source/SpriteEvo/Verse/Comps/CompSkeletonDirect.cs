@@ -100,7 +100,7 @@ namespace SpriteEvo
                     currentAnimator.ResetWorldMotion();
                     lastMotionMap = parent.Map;
                 }
-                SyncWorldMotion(currentAnimator, def, state.activeVariantId, facing);
+                SyncWorldMotion(currentAnimator, def, state.activeVariantId, facing, state.lastHorizontalWest);
             }
 
             runner?.NotifyFacingChanged(facing);
@@ -190,13 +190,13 @@ namespace SpriteEvo
             return TryComputeDrawMatrix(out worldMatrix, out renderFacing);
         }
 
-        void SyncWorldMotion(SkeletonAnimatorBase targetAnimator, SpineSkeletonDef def, string variantId, Rot4 facing)
+        void SyncWorldMotion(SkeletonAnimatorBase targetAnimator, SpineSkeletonDef def, string variantId, Rot4 facing, bool lastHorizontalWest)
         {
             if (targetAnimator == null || def?.meshRender == null || parent == null) return;
 
             Vector3 drawPos = parent.DrawPos;
             Vector2 drawSize = def.ResolveEffectiveDrawSize(variantId, facing, drawScaleOverride);
-            bool flipX = SkeletonHostUtil.GetEffectiveFlipX(def.ResolveFlipMode(variantId), facing, state.activeFlipX, state.lastHorizontalWest);
+            bool flipX = SkeletonHostUtil.GetEffectiveFlipX(def.ResolveFlipMode(variantId), facing, state.activeFlipX, lastHorizontalWest);
             Vector2 signedScale = new(drawSize.x * (flipX ? -1f : 1f), drawSize.y);
             float rotationDeg = def.meshRender.ignoreBodyRotation || !Props.followParentRotation ? 0f : facing.AsAngle;
             targetAnimator.NotifyWorldTransform(new Vector2(drawPos.x, drawPos.z), rotationDeg, signedScale);
@@ -327,22 +327,20 @@ namespace SpriteEvo
             return EvoRuntime.Hosts.TryCreateThingCandidate(parent, this, def, variantId, out record);
         }
 
-        internal override void CommitRecord(SkeletonHostRecord record)
+        internal override bool CommitRecord(SkeletonHostRecord record)
         {
-            EvoRuntime.Hosts.CommitThingRecord(parent, Channel, record);
-            EvoRuntime.Hosts.RegisterSceneResettable(this);
+            return EvoRuntime.Hosts.CommitThingRecord(parent, Channel, this, record);
         }
 
-        internal override void PrepareVariantAnimator(SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId)
+        internal override void PrepareVariantAnimator(SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId, SkeletonCompState.VariantAppearance prepared)
         {
             Rot4 logicalFacing = ResolveLogicalFacing();
-            SkeletonHostUtil.UpdateHorizontalFacing(def.ResolveFlipMode(variantId), logicalFacing, ref state.lastHorizontalWest);
+            SkeletonHostUtil.UpdateHorizontalFacing(def.ResolveFlipMode(variantId), logicalFacing, ref prepared.lastHorizontalWest);
             nextAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(logicalFacing));
-            state.FilterAndApplyStateForVariant(nextAnimator, def, variantId);
+            state.FilterAndApplyStateForVariant(nextAnimator, prepared);
             if (def.physics != null && def.physics.worldMotion && parent.Spawned)
             {
-                lastMotionMap = parent.Map;
-                SyncWorldMotion(nextAnimator, def, variantId, logicalFacing);
+                SyncWorldMotion(nextAnimator, def, variantId, logicalFacing, prepared.lastHorizontalWest);
             }
         }
 
@@ -355,7 +353,7 @@ namespace SpriteEvo
             if (def.physics != null && def.physics.worldMotion && parent != null && parent.Spawned)
             {
                 lastMotionMap = parent.Map;
-                SyncWorldMotion(targetModel.Animator, def, variantId, logicalFacing);
+                SyncWorldMotion(targetModel.Animator, def, variantId, logicalFacing, state.lastHorizontalWest);
             }
 
             PostSkeletonSetup(targetModel.Animator, def, variantId, restoredFromSave);
@@ -403,17 +401,15 @@ namespace SpriteEvo
             lastMotionMap = null;
             lastAdvancedFrame = -1;
 
-            DetachBehaviorsAndEvents(runner, currentModel);
-
-            if (currentModel != null)
+            try
             {
-                if (parent != null)
+                DetachBehaviorsAndEvents(runner, currentModel);
+            }
+            finally
+            {
+                if (currentModel != null)
                 {
-                    EvoRuntime.Hosts.ReleaseThingRecord(parent, Channel, currentModel);
-                }
-                else
-                {
-                    currentModel.Dispose();
+                    EvoRuntime.Hosts.ReleaseThingRecord(currentModel.Handle.Thing, currentModel.Handle.Channel, currentModel);
                 }
             }
         }

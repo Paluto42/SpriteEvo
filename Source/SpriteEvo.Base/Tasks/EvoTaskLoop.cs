@@ -18,7 +18,8 @@ namespace SpriteEvo.Threading
         class WaitEntry
         {
             const int MaxPoolSize = 64;
-            static readonly Stack<WaitEntry> pool = new();
+            [ThreadStatic]
+            static Stack<WaitEntry> pool;
 
             public WaitKind Kind;
             public TaskCompletion<bool> Source;
@@ -36,7 +37,7 @@ namespace SpriteEvo.Threading
 
             public static WaitEntry Rent()
             {
-                return pool.Count > 0 ? pool.Pop() : new WaitEntry();
+                return pool is { Count: > 0 } ? pool.Pop() : new WaitEntry();
             }
 
             public void Recycle()
@@ -52,6 +53,7 @@ namespace SpriteEvo.Threading
                 Predicate = null;
                 State = null;
                 TimerKey = null;
+                pool ??= new();
                 if (pool.Count < MaxPoolSize)
                 {
                     pool.Push(this);
@@ -59,8 +61,10 @@ namespace SpriteEvo.Threading
             }
         }
 
-        static readonly Stack<List<WaitEntry>> batchPool = new();
+        [ThreadStatic]
+        static Stack<List<WaitEntry>> batchPool;
 
+        readonly int ownerThread = Environment.CurrentManagedThreadId;
         readonly List<WaitEntry> entries = [];
         CancellationTokenSource lifecycleCts;
 
@@ -72,6 +76,7 @@ namespace SpriteEvo.Threading
         {
             get
             {
+                EnsureOwnerThread();
                 if (canceled) return lifecycleCts?.Token ?? new CancellationToken(true);
 
                 lifecycleCts ??= new CancellationTokenSource();
@@ -82,7 +87,11 @@ namespace SpriteEvo.Threading
 
         public int PendingCount
         {
-            get { return entries.Count; }
+            get
+            {
+                EnsureOwnerThread();
+                return entries.Count;
+            }
         }
 
         public EvoTask NextTick()
@@ -92,6 +101,7 @@ namespace SpriteEvo.Threading
 
         public EvoTask NextTick(CancellationToken cancellationToken)
         {
+            EnsureOwnerThread();
             if (TryGetCanceled(cancellationToken, out EvoTask canceled)) return canceled;
 
             return Enqueue(WaitKind.NextTick, 0f, 0, null, null, null, cancellationToken);
@@ -104,9 +114,11 @@ namespace SpriteEvo.Threading
 
         public EvoTask Delay(float seconds, CancellationToken cancellationToken)
         {
+            EnsureOwnerThread();
+            if (!float.IsFinite(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
             if (TryGetCanceled(cancellationToken, out EvoTask canceled)) return canceled;
 
-            if (!float.IsFinite(seconds) || seconds <= 0f) return EvoTask.CompletedTask;
+            if (seconds <= 0f) return EvoTask.CompletedTask;
 
             return Enqueue(WaitKind.Delay, seconds, 0, null, null, null, cancellationToken);
         }
@@ -118,6 +130,7 @@ namespace SpriteEvo.Threading
 
         public EvoTask DelayTicks(int ticks, CancellationToken cancellationToken)
         {
+            EnsureOwnerThread();
             if (TryGetCanceled(cancellationToken, out EvoTask canceled)) return canceled;
 
             if (ticks <= 0) return EvoTask.CompletedTask;
@@ -133,12 +146,11 @@ namespace SpriteEvo.Threading
         // 同一 timerKey 仅允许单个等待者；取消在下次 Tick 时交付。
         public EvoTask Delay(EvoTaskState state, string timerKey, float defaultSeconds, CancellationToken cancellationToken)
         {
+            EnsureOwnerThread();
+            ArgumentNullException.ThrowIfNull(state);
+            ArgumentException.ThrowIfNullOrEmpty(timerKey);
+            if (!float.IsFinite(defaultSeconds)) throw new ArgumentOutOfRangeException(nameof(defaultSeconds));
             if (TryGetCanceled(cancellationToken, out EvoTask canceled)) return canceled;
-
-            if (state == null || string.IsNullOrEmpty(timerKey))
-            {
-                return Delay(defaultSeconds, cancellationToken);
-            }
 
             float remaining = state.GetRemaining(timerKey, defaultSeconds);
             if (!float.IsFinite(remaining) || remaining <= 0f)
@@ -158,9 +170,11 @@ namespace SpriteEvo.Threading
 
         public EvoTask WaitUntil(Func<bool> predicate, CancellationToken cancellationToken)
         {
+            EnsureOwnerThread();
+            ArgumentNullException.ThrowIfNull(predicate);
             if (TryGetCanceled(cancellationToken, out EvoTask canceled)) return canceled;
 
-            bool ready = predicate == null || predicate();
+            bool ready = predicate();
             if (TryGetCanceled(cancellationToken, out canceled)) return canceled;
 
             if (ready) return EvoTask.CompletedTask;
@@ -170,6 +184,7 @@ namespace SpriteEvo.Threading
 
         public void Tick(float deltaSeconds)
         {
+            EnsureOwnerThread();
             if (ticking || canceled || entries.Count == 0 || !float.IsFinite(deltaSeconds) || deltaSeconds < 0f)
             {
                 return;
@@ -286,6 +301,7 @@ namespace SpriteEvo.Threading
 
         public void CancelAll()
         {
+            EnsureOwnerThread();
             if (canceled) return;
 
             canceled = true;
@@ -315,6 +331,7 @@ namespace SpriteEvo.Threading
 
         public void Dispose()
         {
+            EnsureOwnerThread();
             if (disposed) return;
 
             disposed = true;
@@ -327,6 +344,11 @@ namespace SpriteEvo.Threading
                 lifecycleCts?.Dispose();
                 lifecycleCts = null;
             }
+        }
+
+        void EnsureOwnerThread()
+        {
+            if (Environment.CurrentManagedThreadId != ownerThread) throw new InvalidOperationException("EvoTaskLoop must be driven by its creating thread.");
         }
 
         bool TryGetCanceled(CancellationToken cancellationToken, out EvoTask canceledTask)
@@ -379,7 +401,7 @@ namespace SpriteEvo.Threading
 
         static List<WaitEntry> RentBatch()
         {
-            if (batchPool.Count > 0)
+            if (batchPool is { Count: > 0 })
             {
                 List<WaitEntry> list = batchPool.Pop();
                 list.Clear();
@@ -392,6 +414,7 @@ namespace SpriteEvo.Threading
         static void ReturnBatch(List<WaitEntry> list)
         {
             list.Clear();
+            batchPool ??= new();
             if (batchPool.Count < 16)
             {
                 batchPool.Push(list);

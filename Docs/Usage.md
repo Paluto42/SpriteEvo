@@ -147,6 +147,9 @@ public override void PostClose()
 
   - 绑定、变体与查询：`TrySetSkeleton`、`TrySetSkeletonVariant`、`ClearSkeleton`（卸载骨骼并写存档清空标记）、`ResetSkeletonToDef`（恢复至 Def 默认骨骼）、`HasSkeleton` / `TryGetSkeleton` / `GetSkeletonAnimation`（纯查询，不触发同步资产解码）、`TryEnsureSkeleton`（按需创建控制器）、`GetSkeletonComp`（返回 `CompSkeletonPawn`）、`GetSkeletonDirectComp`（返回 `CompSkeletonDirect`）、`GetSkeletonCompBase`（返回公共基类 `CompSkeletonBase`）。`CompSkeletonBase` 的 `Current*` / `GetAnimation` / `GetLoop` 不触发磁盘解码；`HasAnimation` / `HasSkin` / `HasSlot` / `HasAttachment` / `TryGetAnimationDuration` / `TryGetBoneLocal*` / `TryGetWorldMatrix` / `TryGetBoneWorldTransform` 在动画器未创建时会按需初始化，其中 `TryGetBoneLocalTransform` 在存在未应用姿态时会先刷新当前帧骨骼变换。
   - 播放与外观（统一提供 `this Thing` 与多通道重载，同时适用 `Pawn` 与非角色直画对象）：`PlaySkeletonAnimation`、`QueueSkeletonAnimation`、`StopSkeletonAnimation`（仅清轨道停播动画，不卸载骨骼）、`GetSkeletonAnimation`、`WaitSkeletonAnimationComplete`、`TriggerSkeletonAction`、`SetSkeletonSkin`、`SetSkeletonOverlaySkin`、`ClearSkeletonOverlaySkin`、`SetSkeletonSlotColor`、`ClearSkeletonSlotColor`、`SetSkeletonColor`、`SetSkeletonTimeScale`、`SetSkeletonAttachment`、`SetSkeletonFlipX`
+  - 直接使用 `KeyedLruPool` 时，同键替换不会提前销毁仍在使用的旧值；旧值最后一次归还时才调用 `onEvict`。把值还给不属于它的键会抛出 `InvalidOperationException`，不会销毁该值。
+  - `RegisterRuntimeAdapter`、`GetActiveHandles` 和资产池上限设置必须在主线程调用；错线程会抛出 `InvalidOperationException`，不修改注册表、结果列表或上限。
+  - `PlayAnimationInFixedTime` 只接受有限正时长。目标动画缺失、原始时长无效或倍速无法表示时，返回 `false`，保留原轨道。
   - 特效、挂点、朝向与 UI：`SpawnEffect`（支持 `EffectSpawnOptions` 覆写循环/变体/跟随）、`SpawnEffectAttached`（支持绑定任意 `Thing` 及其骨骼挂点）、`TrySetSkeletonEffect`、`ClearSkeletonEffect`、`TryGetBoneWorldPos`、`TryGetBoneWorldTransform`（返回单骨三维位置、旋转、缩放、镜像与局部到世界矩阵）、`TryGetBoneLocalToWorldMatrix`、`BoneLocalToWorld`、`ToSkeletonFacing`、`SetSkeletonFollow`、`SetSkeletonFollowBone`（支持跟随 `Pawn` 或直画 `Thing` 的骨骼）、`ClearSkeletonFollow`、`CreateGraphic`、`RegisterRuntimeAdapter` / `HasRuntimeAdapter`
 - **多通道配置规则**：`CompProperties_SkeletonPawn` 与 `CompProperties_SkeletonDirect` 的 `<channel>` 留空时继承 `<skeleton>` 的 `channel`（均留空时默认为 `"body"`）；同时填写 `<skeleton>` 与 `<channel>` 且两者不一致时会在 `ConfigErrors` 报错提示冲突；同类组件的同一通道只由一个组件控制和存档。继承的空占位与填写了默认骨骼的组件同在时，优先使用填写了骨骼的组件，不会同时驱动两个模型；两个空占位或两个默认骨骼配置则会报重复。行为脚本内可通过 `BehaviorContext.Channel` 读取当前宿主通道名（特效与 UI 视图为 `null`）。
 - **XML Def 配置分组与常用字段**：
@@ -315,6 +318,7 @@ namespace MyMod
   - **显式全局循环入口**（无需传入 `ctx`，直接按时间线选择）：
     - 游戏时间线（`TickManager.DoSingleTick` 驱动，跟随暂停与倍速，退档/切场景自动取消）：`EvoTask.DelayTicks(ticks, ct)`、`EvoTask.DelayGameSeconds(seconds, ct)`、`EvoTask.NextTick(ct)`、`EvoTask.WaitUntil(predicate, ct)`。
     - 现实时间线（`Root.Update` 的 `unscaledDeltaTime` 驱动，不受游戏暂停影响，适用于 UI/菜单动效）：`EvoTask.DelayRealSeconds(seconds, ct)`、`EvoTask.NextFrame(ct)`。
+  - 自建 `EvoTaskLoop` 时，在创建线程登记等待、推进、取消全部等待和释放；后台线程可以取消传入的 `CancellationToken`，等待续体在驱动线程交付。错线程操作抛出 `InvalidOperationException`。`WaitUntil` 不接受空谓词；`Delay` 不接受非有限秒数，有限的非正时长立即完成。需要保存剩余时间的重载必须提供状态对象和非空键。
   - **骨骼行为绑定等待**：通过 `BehaviorContext` 实例调用 `ctx.Delay(...)`、`ctx.NextTick()`、`ctx.WaitComplete(...)`、`ctx.WaitEvent(...)`、`ctx.WaitAction(...)`、`ctx.WaitUntil(...)`，跟随当前骨骼宿主推进并在行为卸载时自动取消。
   - **`EvoTask` / `EvoTask<T>` / `EvoTaskLoop` / `EvoTaskSource` 仅限主线程使用**，底层对象池与等待队列均无锁且非线程安全；**不要在 `async EvoTask` 方法内直接 `await` 会切到后台线程池恢复的 `System.Threading.Tasks.Task`**（例如 `Task.Run(...)` 或 `.ConfigureAwait(false)`），否则后续状态机恢复、对象池回收与 RimWorld / Waylith API 调用会在后台线程发生竞态或崩溃。
   - 取消路径建议配合 `.SuppressCancellationThrow()`（`EvoTask` 返回 `bool isCanceled`，`EvoTask<T>` 返回 `(bool IsCanceled, T Result)`），在不抛出 `OperationCanceledException` 的前提下安全回收状态盒并减少调试器异常中断；非取消异常仍正常抛出。

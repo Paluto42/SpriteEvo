@@ -184,10 +184,11 @@ namespace SpriteEvo.UI
                 activeVariantId == targetVariantId &&
                 ReferenceEquals(boundPawn, pawn) &&
                 animator != null &&
-                !animator.IsDisposed)
+                !animator.IsDisposed && handle != null && handle.IsActive)
             {
+                SkeletonHandle current = handle;
                 Notify_ApparelChanged();
-                return true;
+                return ReferenceEquals(handle, current) && current.IsActive && activeVariantId == targetVariantId;
             }
 
             for (int index = 0; index < attachingChain.Count; index++)
@@ -215,7 +216,15 @@ namespace SpriteEvo.UI
                 return false;
             }
 
-            ReleaseInstance();
+            try
+            {
+                ReleaseInstance();
+            }
+            catch
+            {
+                nextAnimator.Dispose();
+                throw;
+            }
             if (IsCommitAborted(expectedBindingSerial, expectedCommitSerial, expectedSceneGeneration))
             {
                 nextAnimator.Dispose();
@@ -223,33 +232,36 @@ namespace SpriteEvo.UI
             }
 
             int committedBindingSerial = ++bindingSerial;
-            commitSerial++;
-            animator = nextAnimator;
-            def = skeleton;
-            activeVariantId = targetVariantId;
-            model = nextAnimator.Model;
-            boundPawn = pawn;
-            lastAdvanceFrame = -1;
-            hasAutoBounds = false;
-            skinExplicitlySet = false;
-            timeScaleExplicitlySet = false;
-            lastHorizontalWest = false;
-            UpdateHorizontalFacing(ResolveBehaviorFacing());
-
-            nextAnimator.AnimationCompleted += Notify_AnimationCompleted;
-            nextAnimator.AnimationEvent += Notify_AnimationEvent;
-            nextAnimator.AnimationEventData += Notify_AnimationEventData;
-            SkeletonHostUtil.ApplyApparelSkins(pawn, skeleton, targetVariantId, nextAnimator, tmpApparelSkins);
-
-            SkeletonHandle nextHandle = new(hostKind, skeleton, targetVariantId, null, pawn, pawn, this);
-            handle = nextHandle;
-
+            int committedSerial = ++commitSerial;
+            bool bound = false;
             attachingChain.Add((skeleton, targetVariantId, pawn));
             try
             {
+                animator = nextAnimator;
+                def = skeleton;
+                activeVariantId = targetVariantId;
+                model = nextAnimator.Model;
+                boundPawn = pawn;
+                lastAdvanceFrame = -1;
+                hasAutoBounds = false;
+                skinExplicitlySet = false;
+                timeScaleExplicitlySet = false;
+                lastHorizontalWest = false;
+                UpdateHorizontalFacing(ResolveBehaviorFacing());
+
+                nextAnimator.AnimationCompleted += Notify_AnimationCompleted;
+                nextAnimator.AnimationEvent += Notify_AnimationEvent;
+                nextAnimator.AnimationEventData += Notify_AnimationEventData;
+                SkeletonHostUtil.ApplyApparelSkins(pawn, skeleton, targetVariantId, nextAnimator, tmpApparelSkins);
+
+                if (IsCommitAborted(committedBindingSerial, committedSerial, expectedSceneGeneration) || !ReferenceEquals(animator, nextAnimator) || disposed) return false;
+
+                SkeletonHandle nextHandle = new(hostKind, skeleton, targetVariantId, null, pawn, pawn, this);
+                handle = nextHandle;
+
                 BehaviorContext context = new(this, skeleton, targetVariantId, hostKind, pawn, pawn, false, ResolveBehaviorFacing());
                 BehaviorRunner nextRunner = BehaviorRunner.TryCreate(context, skeleton.behaviors);
-                if (bindingSerial != committedBindingSerial ||
+                if (IsCommitAborted(committedBindingSerial, committedSerial, expectedSceneGeneration) ||
                     !ReferenceEquals(handle, nextHandle) ||
                     animator == null ||
                     animator.IsDisposed ||
@@ -263,37 +275,34 @@ namespace SpriteEvo.UI
                     behaviorRunner = nextRunner;
                     nextRunner.Attach();
                 }
-            }
-            catch
-            {
-                if (bindingSerial == committedBindingSerial && ReferenceEquals(handle, nextHandle))
+
+                if (IsCommitAborted(committedBindingSerial, committedSerial, expectedSceneGeneration) ||
+                    !ReferenceEquals(handle, nextHandle) ||
+                    animator == null ||
+                    animator.IsDisposed ||
+                    disposed)
                 {
-                    ReleaseInstance();
+                    return false;
                 }
-                throw;
+
+                nextHandle.MarkActive();
+                EvoRuntime.Hosts.RegisterGraphicHandle(nextHandle);
+                if (resetOnSceneChange)
+                {
+                    EvoRuntime.Hosts.RegisterSceneResettable(this);
+                }
+
+                bound = true;
+                return true;
             }
             finally
             {
                 attachingChain.RemoveAt(attachingChain.Count - 1);
+                if (!bound && bindingSerial == committedBindingSerial && ReferenceEquals(animator, nextAnimator))
+                {
+                    ReleaseInstance();
+                }
             }
-
-            if (bindingSerial != committedBindingSerial ||
-                !ReferenceEquals(handle, nextHandle) ||
-                animator == null ||
-                animator.IsDisposed ||
-                disposed)
-            {
-                return false;
-            }
-
-            nextHandle.MarkActive();
-            EvoRuntime.Hosts.RegisterGraphicHandle(nextHandle);
-            if (resetOnSceneChange)
-            {
-                EvoRuntime.Hosts.RegisterSceneResettable(this);
-            }
-
-            return true;
         }
 
         public bool TrySetVariant(string variantId)
@@ -330,6 +339,7 @@ namespace SpriteEvo.UI
             string previousVariantId = activeVariantId;
             SkeletonAnimatorBase previousAnimator = animator;
             bool committed = false;
+            bool keepSkin = skinExplicitlySet;
             try
             {
                 if (skinExplicitlySet)
@@ -340,7 +350,7 @@ namespace SpriteEvo.UI
                     }
                     else
                     {
-                        skinExplicitlySet = false;
+                        keepSkin = false;
                     }
                 }
 
@@ -362,12 +372,15 @@ namespace SpriteEvo.UI
                 nextAnimator.SetPhysicsWind(previousAnimator.PhysicsWind);
                 nextAnimator.SetPhysicsGravity(previousAnimator.PhysicsGravity);
                 nextAnimator.SetPhysicsMixScale(previousAnimator.PhysicsMixScale);
-                ReplayExplicitSlotOverrides(nextAnimator);
+                ReplayExplicitSlotOverrides(nextAnimator, out List<string> attachments, out List<string> colors);
+                List<string> external = ReplayExplicitExternalAttachments(nextAnimator);
                 SkeletonHostUtil.ApplyApparelSkins(boundPawn, def, variantId, nextAnimator, tmpApparelSkins);
                 if (preserveTracks)
                 {
                     SkeletonCompState.MigrateTracks(previousAnimator, nextAnimator, def, variantId);
                 }
+
+                if (IsCommitAborted(expectedBindingSerial, swapSerial, expectedSceneGeneration) || !ReferenceEquals(animator, previousAnimator)) return false;
 
                 previousAnimator.AnimationCompleted -= Notify_AnimationCompleted;
                 previousAnimator.AnimationEvent -= Notify_AnimationEvent;
@@ -377,6 +390,7 @@ namespace SpriteEvo.UI
                 nextAnimator.AnimationEventData += Notify_AnimationEventData;
 
                 animator = nextAnimator;
+                committed = true;
                 activeVariantId = variantId;
                 model = nextAnimator.Model;
                 hasAutoBounds = false;
@@ -385,12 +399,37 @@ namespace SpriteEvo.UI
                 {
                     handle.VariantId = variantId;
                 }
-                committed = true;
+                skinExplicitlySet = keepSkin;
+                if (attachments != null)
+                {
+                    foreach (string slot in attachments)
+                    {
+                        explicitAttachments.Remove(slot);
+                    }
+                }
+                if (colors != null)
+                {
+                    foreach (string slot in colors)
+                    {
+                        explicitSlotColors.Remove(slot);
+                    }
+                }
+                if (external != null)
+                {
+                    foreach (string slot in external)
+                    {
+                        RemoveExplicitExternalAttachment(slot);
+                    }
+                }
             }
             finally
             {
                 tmpOverlayLayers.Clear();
-                if (!committed)
+                if (committed)
+                {
+                    previousAnimator.Dispose();
+                }
+                else
                 {
                     nextAnimator.AnimationCompleted -= Notify_AnimationCompleted;
                     nextAnimator.AnimationEvent -= Notify_AnimationEvent;
@@ -399,7 +438,7 @@ namespace SpriteEvo.UI
                 }
             }
 
-            previousAnimator.Dispose();
+            if (IsCommitAborted(expectedBindingSerial, swapSerial, expectedSceneGeneration)) return false;
             behaviorRunner?.NotifyVariantChanged(previousVariantId, variantId);
             return bindingSerial == expectedBindingSerial && commitSerial == swapSerial && !disposed;
         }
@@ -830,46 +869,30 @@ namespace SpriteEvo.UI
             SkeletonHostUtil.UpdateHorizontalFacing(mode, rot, ref lastHorizontalWest);
         }
 
-        void ReplayExplicitSlotOverrides(SkeletonAnimatorBase targetAnimator)
+        void ReplayExplicitSlotOverrides(SkeletonAnimatorBase targetAnimator, out List<string> attachments, out List<string> colors)
         {
+            attachments = null;
+            colors = null;
             if (explicitAttachments != null && explicitAttachments.Count > 0)
             {
-                List<string> staleSlots = null;
                 foreach (KeyValuePair<string, string> pair in explicitAttachments)
                 {
                     if (!targetAnimator.SetAttachment(pair.Key, pair.Value))
                     {
-                        staleSlots ??= [];
-                        staleSlots.Add(pair.Key);
-                    }
-                }
-                if (staleSlots != null)
-                {
-                    for (int index = 0; index < staleSlots.Count; index++)
-                    {
-                        explicitAttachments.Remove(staleSlots[index]);
+                        attachments ??= [];
+                        attachments.Add(pair.Key);
                     }
                 }
             }
 
-            ReplayExplicitExternalAttachments(targetAnimator);
-
             if (explicitSlotColors != null && explicitSlotColors.Count > 0)
             {
-                List<string> staleSlots = null;
                 foreach (KeyValuePair<string, Color> pair in explicitSlotColors)
                 {
                     if (!SkeletonHostUtil.IsFiniteColor(pair.Value) || !targetAnimator.SetSlotColor(pair.Key, pair.Value))
                     {
-                        staleSlots ??= [];
-                        staleSlots.Add(pair.Key);
-                    }
-                }
-                if (staleSlots != null)
-                {
-                    for (int index = 0; index < staleSlots.Count; index++)
-                    {
-                        explicitSlotColors.Remove(staleSlots[index]);
+                        colors ??= [];
+                        colors.Add(pair.Key);
                     }
                 }
             }
@@ -1063,11 +1086,8 @@ namespace SpriteEvo.UI
             lastHorizontalWest = false;
             explicitAttachments?.Clear();
             explicitSlotColors?.Clear();
-            SkeletonControllerExtensions.CancelWaitersForController(this);
-
             if (oldHandle != null)
             {
-                oldHandle.MarkDisposed();
                 EvoRuntime.Hosts.UnregisterGraphicHandle(oldHandle);
             }
 
@@ -1081,20 +1101,33 @@ namespace SpriteEvo.UI
             detachDepth++;
             try
             {
-                oldRunner?.Detach();
+                try
+                {
+                    oldHandle?.MarkDisposed();
+                }
+                finally
+                {
+                    try
+                    {
+                        SkeletonControllerExtensions.CancelWaitersForController(this);
+                    }
+                    finally
+                    {
+                        oldRunner?.Detach();
+                    }
+                }
             }
             finally
             {
-                detachDepth--;
-            }
-
-            try
-            {
-                oldAnimator?.Dispose();
-            }
-            finally
-            {
-                ClearExplicitExternalAttachments();
+                try
+                {
+                    oldAnimator?.Dispose();
+                }
+                finally
+                {
+                    detachDepth--;
+                    ClearExplicitExternalAttachments();
+                }
             }
         }
     }

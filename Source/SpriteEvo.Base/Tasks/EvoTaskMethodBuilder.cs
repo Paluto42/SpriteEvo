@@ -274,7 +274,8 @@ namespace SpriteEvo.Threading
         class Box : IValueTaskSource<T>, IValueTaskSource, ICancelSuppressibleSource
         {
             const int MaxPoolSize = 64;
-            static readonly Stack<Box> pool = new();
+            [ThreadStatic]
+            static Stack<Box> pool;
             public ManualResetValueTaskSourceCore<T> Core;
             public long Generation;
             public bool IsCanceled;
@@ -282,7 +283,7 @@ namespace SpriteEvo.Threading
 
             public static Box Rent()
             {
-                Box instance = pool.Count == 0 ? new Box() : pool.Pop();
+                Box instance = pool is { Count: > 0 } ? pool.Pop() : new Box();
                 instance.Core.RunContinuationsAsynchronously = false;
                 instance.IsCanceled = false;
                 instance.CanceledToken = default;
@@ -344,6 +345,7 @@ namespace SpriteEvo.Threading
                 CanceledToken = default;
                 Core.Reset();
                 Generation++;
+                pool ??= new();
                 if (Core.Version != 0 && pool.Count < MaxPoolSize)
                 {
                     pool.Push(this);

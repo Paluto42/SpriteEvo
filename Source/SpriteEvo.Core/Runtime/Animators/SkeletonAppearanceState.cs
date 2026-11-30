@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -104,7 +105,7 @@ namespace SpriteEvo.Runtime
 
         public void ApplyTo(ISkeletonInstance target)
         {
-            if (target == null) return;
+            ArgumentNullException.ThrowIfNull(target);
 
             if (!string.IsNullOrEmpty(BaseSkin))
             {

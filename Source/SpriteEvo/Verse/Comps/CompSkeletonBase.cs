@@ -320,22 +320,31 @@ namespace SpriteEvo
                 ReferenceEquals(ActiveSkeletonDef, skeleton) &&
                 state.activeVariantId == targetVariantId &&
                 hostRecord != null &&
-                !hostRecord.IsDisposed)
+                !hostRecord.IsDisposed && hostRecord.Handle.IsActive)
             {
                 return true;
             }
 
             int expectedCommitSerial = commitSerial;
+            int generation = EvoRuntime.Hosts.SceneGeneration;
             if (!TryCreateCandidate(skeleton, targetVariantId, out SkeletonHostRecord nextModel)) return false;
 
-            if (commitSerial != expectedCommitSerial || isDestroyed || isReleasing)
+            if (commitSerial != expectedCommitSerial || generation != EvoRuntime.Hosts.SceneGeneration || isDestroyed || isReleasing)
             {
                 nextModel.Dispose();
                 return false;
             }
 
-            ReleaseInstance(false);
-            if (commitSerial != expectedCommitSerial || isDestroyed || isReleasing)
+            try
+            {
+                ReleaseInstance(false);
+            }
+            catch
+            {
+                nextModel.Dispose();
+                throw;
+            }
+            if (commitSerial != expectedCommitSerial || generation != EvoRuntime.Hosts.SceneGeneration || isDestroyed || isReleasing)
             {
                 nextModel.Dispose();
                 return false;
@@ -349,7 +358,7 @@ namespace SpriteEvo
             initFailed = false;
             ResetHostDrawState();
             state.ResetStateFromDef(skeleton, targetVariantId);
-            CommitAndBindRecord(nextModel, skeleton, targetVariantId, committedSerial, false);
+            if (!CommitAndBindRecord(nextModel, skeleton, targetVariantId, committedSerial, false)) return false;
 
             if (commitSerial != committedSerial || !ReferenceEquals(hostRecord, nextModel)) return false;
 
@@ -369,7 +378,7 @@ namespace SpriteEvo
             SpineSkeletonDef def = ActiveSkeletonDef;
             if (def == null || def.ResolveVariant(variantId) == null) return false;
 
-            if (state.activeVariantId == variantId && hostRecord != null && !hostRecord.IsDisposed) return true;
+            if (state.activeVariantId == variantId && hostRecord != null && !hostRecord.IsDisposed) return hostRecord.Handle.IsActive;
 
             if (hostRecord == null || hostRecord.IsDisposed)
             {
@@ -396,7 +405,8 @@ namespace SpriteEvo
             bool committed = false;
             try
             {
-                PrepareVariantAnimator(nextAnimator, def, variantId);
+                SkeletonCompState.VariantAppearance prepared = new(state);
+                PrepareVariantAnimator(nextAnimator, def, variantId, prepared);
                 if (previousAnimator != null)
                 {
                     nextAnimator.SetPhysicsWind(previousAnimator.PhysicsWind);
@@ -407,6 +417,10 @@ namespace SpriteEvo
                 {
                     SkeletonCompState.MigrateTracks(previousAnimator, nextAnimator, def, variantId);
                 }
+
+                string animation = nextAnimator.CurrentAnimation;
+                bool loop = nextAnimator.CurrentLoop;
+                if (commitSerial != swapSerial || !ReferenceEquals(hostRecord?.Animator, previousAnimator) || isDestroyed || isReleasing) return false;
 
                 if (previousAnimator != null)
                 {
@@ -420,6 +434,11 @@ namespace SpriteEvo
                 nextAnimator.AnimationEventData += Notify_AnimationEventData;
 
                 hostRecord.SwapAnimator(nextAnimator, variantId);
+                prepared.ApplyTo(state);
+                state.activeVariantId = variantId;
+                state.activeAnimation = animation;
+                state.activeLoop = loop;
+                if (def.physics != null && def.physics.worldMotion && parent.Spawned) lastMotionMap = parent.Map;
                 committed = true;
             }
             finally
@@ -432,9 +451,6 @@ namespace SpriteEvo
                     nextAnimator.Dispose();
                 }
             }
-            state.activeVariantId = variantId;
-            state.activeAnimation = nextAnimator.CurrentAnimation;
-            state.activeLoop = nextAnimator.CurrentLoop;
             try
             {
                 OnVariantChanged(true);
@@ -862,35 +878,44 @@ namespace SpriteEvo
                 return null;
             }
 
+            int expectedCommitSerial = commitSerial;
+            int generation = EvoRuntime.Hosts.SceneGeneration;
             string variantId = EnsureVariantSelected(def);
             if (!TryCreateCandidate(def, variantId, out SkeletonHostRecord nextModel))
             {
-                initFailed = true;
+                if (commitSerial == expectedCommitSerial && generation == EvoRuntime.Hosts.SceneGeneration) initFailed = true;
+                return null;
+            }
+
+            if (commitSerial != expectedCommitSerial || generation != EvoRuntime.Hosts.SceneGeneration || isDestroyed || isReleasing)
+            {
+                nextModel.Dispose();
                 return null;
             }
 
             int committedSerial = ++commitSerial;
             hostRecord = nextModel;
-            CommitAndBindRecord(nextModel, def, variantId, committedSerial, true);
+            if (!CommitAndBindRecord(nextModel, def, variantId, committedSerial, true)) return null;
             return Animator;
         }
 
-        void CommitAndBindRecord(SkeletonHostRecord nextModel, SpineSkeletonDef def, string variantId, int committedSerial, bool unregisterOnFailure)
+        bool CommitAndBindRecord(SkeletonHostRecord nextModel, SpineSkeletonDef def, string variantId, int committedSerial, bool unregisterOnFailure)
         {
-            CommitRecord(nextModel);
-
+            bool bound = false;
             try
             {
+                if (IsStaleCommit(committedSerial, nextModel) || !CommitRecord(nextModel)) return false;
                 BindCreatedRecord(nextModel, def, variantId, committedSerial);
+                bound = !IsStaleCommit(committedSerial, nextModel) && nextModel.Handle.IsActive;
+                return bound;
             }
-            catch
+            finally
             {
-                if (ReferenceEquals(hostRecord, nextModel))
+                if (!bound && ReferenceEquals(hostRecord, nextModel))
                 {
-                    ReleaseInstance(unregisterOnFailure);
                     initFailed = true;
+                    ReleaseInstance(unregisterOnFailure);
                 }
-                throw;
             }
         }
 
@@ -932,19 +957,30 @@ namespace SpriteEvo
 
         internal void DetachBehaviorsAndEvents(BehaviorRunner runner, SkeletonHostRecord currentModel)
         {
-            if (currentModel != null)
-            {
-                currentModel.Handle.MarkDisposed();
-                currentModel.Animator.AnimationCompleted -= Notify_AnimationCompleted;
-                currentModel.Animator.AnimationEvent -= Notify_AnimationEvent;
-                currentModel.Animator.AnimationEventData -= Notify_AnimationEventData;
-            }
-
             detachDepth++;
             try
             {
-                SkeletonControllerExtensions.CancelWaitersForController(this);
-                runner?.Detach();
+                try
+                {
+                    currentModel?.Handle.MarkDisposed();
+                }
+                finally
+                {
+                    if (currentModel != null)
+                    {
+                        currentModel.Animator.AnimationCompleted -= Notify_AnimationCompleted;
+                        currentModel.Animator.AnimationEvent -= Notify_AnimationEvent;
+                        currentModel.Animator.AnimationEventData -= Notify_AnimationEventData;
+                    }
+                    try
+                    {
+                        SkeletonControllerExtensions.CancelWaitersForController(this);
+                    }
+                    finally
+                    {
+                        runner?.Detach();
+                    }
+                }
             }
             finally
             {
@@ -960,11 +996,11 @@ namespace SpriteEvo
 
         internal abstract bool TryCreateCandidate(SpineSkeletonDef def, string variantId, out SkeletonHostRecord record);
 
-        internal abstract void CommitRecord(SkeletonHostRecord record);
+        internal abstract bool CommitRecord(SkeletonHostRecord record);
 
         internal abstract void BindCreatedRecord(SkeletonHostRecord targetModel, SpineSkeletonDef def, string variantId, int expectedCommitSerial);
 
-        internal abstract void PrepareVariantAnimator(SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId);
+        internal abstract void PrepareVariantAnimator(SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId, SkeletonCompState.VariantAppearance prepared);
 
         internal abstract void ReleaseInstance(bool unregister);
 

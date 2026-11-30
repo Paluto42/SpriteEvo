@@ -256,9 +256,9 @@ namespace SpriteEvo.Runtime
             }
             catch (Exception exception)
             {
-                candidate?.Dispose();
                 string typeName = candidate != null ? candidate.GetType().Name : model.AnimatorClass?.Name ?? "<unknown>";
-                Log.Error($"[SpriteEvo] Failed to initialize animator '{typeName}' for '{model.Id}': {exception.Message}");
+                Log.Error($"[SpriteEvo] Failed to initialize animator '{typeName}' for '{model.Id}': {exception}");
+                candidate?.Dispose();
                 return false;
             }
         }
@@ -427,11 +427,17 @@ namespace SpriteEvo.Runtime
             if (disposed) return;
 
             disposed = true;
-            SkeletonControllerExtensions.CancelWaitersForController(this);
-            completedHandlers = null;
-            eventHandlers = null;
-            eventDataHandlers = null;
-            OnDispose();
+            try
+            {
+                SkeletonControllerExtensions.CancelWaitersForController(this);
+            }
+            finally
+            {
+                completedHandlers = null;
+                eventHandlers = null;
+                eventDataHandlers = null;
+                OnDispose();
+            }
         }
 
         protected abstract bool OnInitialize();
@@ -650,7 +656,8 @@ namespace SpriteEvo.Runtime
             Func<string, string> resolveTargetAnimation,
             bool resetPhysics)
         {
-            if (source == null || target == null) return;
+            ArgumentNullException.ThrowIfNull(source);
+            ArgumentNullException.ThrowIfNull(target);
 
             CollectSyncTracks(source, target, tmpSourceTracks, tmpTargetTracks);
             try
@@ -685,7 +692,10 @@ namespace SpriteEvo.Runtime
 
                     if (hasCurrent)
                     {
-                        target.RestoreTrack(track, resolvedBuffer, resetPhysics);
+                        if (!target.RestoreTrack(track, resolvedBuffer, resetPhysics))
+                        {
+                            throw new InvalidOperationException($"Backend rejected the resolved entries for track {track}.");
+                        }
                     }
                     else if (!sameInstance)
                     {

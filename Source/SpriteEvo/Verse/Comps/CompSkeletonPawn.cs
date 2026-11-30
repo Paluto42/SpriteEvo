@@ -237,7 +237,7 @@ namespace SpriteEvo
                     currentAnimator.ResetWorldMotion();
                     lastMotionMap = pawn.Map;
                 }
-                SyncWorldMotion(currentAnimator, def, state.activeVariantId, pawn);
+                SyncWorldMotion(currentAnimator, def, state.activeVariantId, pawn, state.lastHorizontalWest);
             }
 
             runner?.NotifyFacingChanged(pawn.Rotation);
@@ -292,14 +292,14 @@ namespace SpriteEvo
             }
         }
 
-        void SyncWorldMotion(SkeletonAnimatorBase targetAnimator, SpineSkeletonDef def, string variantId, Pawn pawn)
+        void SyncWorldMotion(SkeletonAnimatorBase targetAnimator, SpineSkeletonDef def, string variantId, Pawn pawn, bool lastHorizontalWest)
         {
             if (targetAnimator == null || def?.meshRender == null || pawn == null) return;
 
             Vector3 drawPos = pawn.DrawPos;
             Rot4 facing = pawn.Rotation;
             Vector2 drawSize = def.ResolveEffectiveDrawSize(variantId, facing, drawScaleOverride);
-            bool flipX = SkeletonHostUtil.GetEffectiveFlipX(def.ResolveFlipMode(variantId), facing, state.activeFlipX, state.lastHorizontalWest);
+            bool flipX = SkeletonHostUtil.GetEffectiveFlipX(def.ResolveFlipMode(variantId), facing, state.activeFlipX, lastHorizontalWest);
             Vector2 signedScale = new(drawSize.x * (flipX ? -1f : 1f), drawSize.y);
             float rotationDeg = def.meshRender.ignoreBodyRotation || pawn.Drawer?.renderer == null
                 ? 0f
@@ -408,32 +408,28 @@ namespace SpriteEvo
             return EvoRuntime.Hosts.TryCreatePawnCandidate((Pawn)parent, this, def, variantId, out record);
         }
 
-        internal override void CommitRecord(SkeletonHostRecord record)
+        internal override bool CommitRecord(SkeletonHostRecord record)
         {
             Pawn pawn = (Pawn)parent;
-            EvoRuntime.Hosts.CommitPawnRecord(pawn, Channel, record);
+            if (!EvoRuntime.Hosts.CommitPawnRecord(pawn, Channel, this, record)) return false;
             if (pawn.Spawned)
             {
                 EvoRuntime.Hosts.Register(pawn, this);
             }
-            else
-            {
-                EvoRuntime.Hosts.RegisterSceneResettable(this);
-            }
+            return true;
         }
 
-        internal override void PrepareVariantAnimator(SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId)
+        internal override void PrepareVariantAnimator(SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId, SkeletonCompState.VariantAppearance prepared)
         {
             Pawn pawn = (Pawn)parent;
             Rot4 facing = pawn.Rotation;
-            SkeletonHostUtil.UpdateHorizontalFacing(def.ResolveFlipMode(variantId), facing, ref state.lastHorizontalWest);
+            SkeletonHostUtil.UpdateHorizontalFacing(def.ResolveFlipMode(variantId), facing, ref prepared.lastHorizontalWest);
             nextAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(facing));
-            state.FilterAndApplyStateForVariant(nextAnimator, def, variantId);
+            state.FilterAndApplyStateForVariant(nextAnimator, prepared);
             SkeletonHostUtil.ApplyApparelSkins(pawn, def, variantId, nextAnimator, tmpApparelSkins ??= []);
             if (def.physics != null && def.physics.worldMotion && pawn.Spawned)
             {
-                lastMotionMap = pawn.Map;
-                SyncWorldMotion(nextAnimator, def, variantId, pawn);
+                SyncWorldMotion(nextAnimator, def, variantId, pawn, prepared.lastHorizontalWest);
             }
         }
 
@@ -475,7 +471,7 @@ namespace SpriteEvo
             if (def.physics != null && def.physics.worldMotion && pawn.Spawned)
             {
                 lastMotionMap = pawn.Map;
-                SyncWorldMotion(targetModel.Animator, def, variantId, pawn);
+                SyncWorldMotion(targetModel.Animator, def, variantId, pawn, state.lastHorizontalWest);
             }
 
             PostSkeletonSetup(targetModel.Animator, def, variantId, restoredFromSave);
@@ -560,26 +556,21 @@ namespace SpriteEvo
             lastMotionMap = null;
             hasLastMapMatrix = false;
 
-            DetachBehaviorsAndEvents(runner, currentModel);
-
-            if (currentModel != null)
+            try
             {
-                if (parent is Pawn pawn)
-                {
-                    if (unregister)
-                    {
-                        EvoRuntime.Hosts.Unregister(pawn, this);
-                    }
-                    EvoRuntime.Hosts.ReleasePawnRecord(pawn, Channel, currentModel);
-                }
-                else
-                {
-                    currentModel.Dispose();
-                }
+                DetachBehaviorsAndEvents(runner, currentModel);
             }
-            else if (unregister && parent is Pawn pawn)
+            finally
             {
-                EvoRuntime.Hosts.Unregister(pawn, this);
+                Pawn pawn = currentModel != null ? currentModel.Handle.Pawn : parent as Pawn;
+                try
+                {
+                    if (unregister && pawn != null) EvoRuntime.Hosts.Unregister(pawn, this);
+                }
+                finally
+                {
+                    if (currentModel != null) EvoRuntime.Hosts.ReleasePawnRecord(pawn, currentModel.Handle.Channel, currentModel);
+                }
             }
 
             if ((hadRenderNode || currentModel != null) && parent is Pawn owner && !isDestroyed && !owner.Destroyed)

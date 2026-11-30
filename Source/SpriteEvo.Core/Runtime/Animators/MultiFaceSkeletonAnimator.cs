@@ -160,23 +160,17 @@ namespace SpriteEvo.Runtime
 
             string oldPrefix = prefixes?.GetPrefix(CurrentFacing);
             string newPrefix = prefixes?.GetPrefix(facing);
-            CurrentFacing = facing;
-
             int targetIndex = EnsureFaceIndexOrFallback(facing);
-            if (targetIndex < 0) return;
-
-            if (targetIndex != activeFaceIndex)
+            if (targetIndex >= 0 && targetIndex != activeFaceIndex)
             {
                 FaceSlot previous = activeFaceIndex >= 0 ? faces[activeFaceIndex] : null;
                 FaceSlot next = faces[targetIndex];
-                if (previous?.Instance != null && !CanMapPrimaryTrack(previous.Instance, next.Instance, facing))
+                if (previous?.Instance == null || CanMapPrimaryTrack(previous.Instance, next.Instance, facing))
                 {
-                    return;
+                    SwitchActiveFace(targetIndex, facing, true);
                 }
-
-                SwitchActiveFace(targetIndex, facing, true);
             }
-            else if (UsesAnimPrefixes && oldPrefix != newPrefix && ActiveInstance != null)
+            else if (targetIndex >= 0 && UsesAnimPrefixes && oldPrefix != newPrefix && ActiveInstance != null)
             {
                 ISkeletonInstance active = ActiveInstance;
                 CopyTracksNormalized(
@@ -188,6 +182,7 @@ namespace SpriteEvo.Runtime
                     resetPhysics: false);
                 trackSyncRevision++;
             }
+            CurrentFacing = facing;
         }
 
         public override SkeletonMapMeshes PrepareMeshes(SkeletonFacing facing, float maxSlotDepthSpan, SkeletonRenderEffect effect)
@@ -1073,11 +1068,6 @@ namespace SpriteEvo.Runtime
         {
             FaceSlot previous = activeFaceIndex >= 0 ? faces[activeFaceIndex] : null;
             FaceSlot next = faces[targetIndex];
-            if (previous?.Instance != null)
-            {
-                UnhookFaceEvents(previous.Instance);
-            }
-
             if (next.SyncedAppearanceVersion != appearance.Version)
             {
                 appearance.ApplyTo(next.Instance);
@@ -1100,8 +1090,21 @@ namespace SpriteEvo.Runtime
             next.Instance.SetPhysicsMixScale(physicsMixScale);
             next.Instance.ResetWorldMotion();
             next.SyncedTrackRevision = -1;
+            try
+            {
+                HookFaceEvents(next.Instance);
+            }
+            catch
+            {
+                UnhookFaceEvents(next.Instance);
+                throw;
+            }
+            if (previous?.Instance != null)
+            {
+                UnhookFaceEvents(previous.Instance);
+            }
+
             activeFaceIndex = targetIndex;
-            HookFaceEvents(next.Instance);
             trackSyncRevision++;
         }
 
@@ -1213,15 +1216,24 @@ namespace SpriteEvo.Runtime
                 return slot.AuxiliaryInstance;
             }
 
-            if (!TryCreateSiblingInstance(slot.Asset, false, out slot.AuxiliaryInstance))
+            if (!TryCreateSiblingInstance(slot.Asset, false, out ISkeletonInstance created))
             {
                 slot.AuxiliaryLoadFailed = true;
                 return null;
             }
 
-            slot.AuxiliaryInstance.SetPhysicsWind(physicsWind);
-            slot.AuxiliaryInstance.SetPhysicsGravity(physicsGravity);
-            slot.AuxiliaryInstance.SetPhysicsMixScale(physicsMixScale);
+            try
+            {
+                created.SetPhysicsWind(physicsWind);
+                created.SetPhysicsGravity(physicsGravity);
+                created.SetPhysicsMixScale(physicsMixScale);
+            }
+            catch
+            {
+                created.Dispose();
+                throw;
+            }
+            slot.AuxiliaryInstance = created;
             slot.AuxiliaryAppearanceVersion = -1;
             slot.AuxiliarySyncedTrackRevision = -1;
             slot.AuxiliarySyncedFacing = (SkeletonFacing)255;
@@ -1271,9 +1283,24 @@ namespace SpriteEvo.Runtime
         {
             if (TryAcquireAssetInstance(slot.AssetSource, applyInitialAnimation, out SkeletonDataAsset asset, out ISkeletonInstance created))
             {
-                created.SetPhysicsWind(physicsWind);
-                created.SetPhysicsGravity(physicsGravity);
-                created.SetPhysicsMixScale(physicsMixScale);
+                try
+                {
+                    created.SetPhysicsWind(physicsWind);
+                    created.SetPhysicsGravity(physicsGravity);
+                    created.SetPhysicsMixScale(physicsMixScale);
+                }
+                catch
+                {
+                    try
+                    {
+                        created.Dispose();
+                    }
+                    finally
+                    {
+                        asset.ReleaseInstance();
+                    }
+                    throw;
+                }
                 slot.Asset = asset;
                 slot.Instance = created;
                 slot.SyncedAppearanceVersion = -1;

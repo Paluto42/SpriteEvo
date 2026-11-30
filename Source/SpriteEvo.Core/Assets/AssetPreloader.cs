@@ -48,12 +48,12 @@ namespace SpriteEvo.Assets
         readonly struct PreparedEntry
         {
             public readonly SkeletonAssetSource Source;
-            public readonly ISkeletonPreparedAsset Prepared;
+            public readonly AssetPreloadResult Result;
 
-            public PreparedEntry(SkeletonAssetSource source, ISkeletonPreparedAsset prepared)
+            public PreparedEntry(SkeletonAssetSource source, AssetPreloadResult result)
             {
                 Source = source;
-                Prepared = prepared;
+                Result = result;
             }
         }
 
@@ -136,7 +136,8 @@ namespace SpriteEvo.Assets
                 if (readyMap.Remove(spec, out LinkedListNode<PreparedEntry> readyNode))
                 {
                     readyList.Remove(readyNode);
-                    prepared = readyNode.Value.Prepared;
+                    prepared = readyNode.Value.Result.Prepared;
+                    if (readyNode.Value.Result.Error != null) inFlightWork = Task.FromResult(readyNode.Value.Result);
                     return true;
                 }
 
@@ -164,7 +165,7 @@ namespace SpriteEvo.Assets
                 if (readyMap.Remove(spec, out LinkedListNode<PreparedEntry> readyNode))
                 {
                     readyList.Remove(readyNode);
-                    toDispose = readyNode.Value.Prepared;
+                    toDispose = readyNode.Value.Result.Prepared;
                     removed = true;
                 }
 
@@ -200,9 +201,9 @@ namespace SpriteEvo.Assets
                     toDispose = new(readyList.Count);
                     for (LinkedListNode<PreparedEntry> node = readyList.First; node != null; node = node.Next)
                     {
-                        if (node.Value.Prepared != null)
+                        if (node.Value.Result.Prepared != null)
                         {
-                            toDispose.Add(node.Value.Prepared);
+                            toDispose.Add(node.Value.Result.Prepared);
                         }
                     }
                 }
@@ -313,25 +314,26 @@ namespace SpriteEvo.Assets
                         toDispose = [prepared];
                     }
                 }
-                else if (!workState.Claimed)
+                if (!workState.Claimed)
                 {
-                    if (stillTracked && prepared != null)
+                    if (stillTracked && failure is not OperationCanceledException && (failure != null || prepared != null))
                     {
                         if (readyMap.TryGetValue(spec, out LinkedListNode<PreparedEntry> existing))
                         {
                             readyList.Remove(existing);
-                            if (existing.Value.Prepared != null)
+                            if (existing.Value.Result.Prepared != null)
                             {
                                 toDispose ??= [];
-                                toDispose.Add(existing.Value.Prepared);
+                                toDispose.Add(existing.Value.Result.Prepared);
                             }
                         }
 
-                        LinkedListNode<PreparedEntry> node = readyList.AddLast(new PreparedEntry(spec, prepared));
+                        AssetPreloadResult result = new(failure == null ? prepared : null, failure);
+                        LinkedListNode<PreparedEntry> node = readyList.AddLast(new PreparedEntry(spec, result));
                         readyMap[spec] = node;
                         TrimUnclaimedLocked(ref toDispose);
                     }
-                    else if (prepared != null)
+                    else if (failure == null && prepared != null)
                     {
                         toDispose ??= [];
                         toDispose.Add(prepared);
@@ -353,10 +355,10 @@ namespace SpriteEvo.Assets
 
                 readyList.RemoveFirst();
                 readyMap.Remove(oldest.Value.Source);
-                if (oldest.Value.Prepared != null)
+                if (oldest.Value.Result.Prepared != null)
                 {
                     evicted ??= [];
-                    evicted.Add(oldest.Value.Prepared);
+                    evicted.Add(oldest.Value.Result.Prepared);
                 }
             }
         }

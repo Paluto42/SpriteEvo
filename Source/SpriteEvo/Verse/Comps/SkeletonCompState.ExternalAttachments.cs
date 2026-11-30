@@ -71,7 +71,7 @@ namespace SpriteEvo
             activeExternalAttachments?.Clear();
         }
 
-        internal void ApplySavedExternalAttachmentsForVariant(SkeletonAnimatorBase animator)
+        void ApplySavedExternalAttachmentsForVariant(SkeletonAnimatorBase animator, VariantAppearance prepared)
         {
             if (activeExternalAttachments == null || activeExternalAttachments.Count == 0) return;
 
@@ -80,9 +80,9 @@ namespace SpriteEvo
                 SavedExternalAttachment entry = activeExternalAttachments[index];
                 bool applied = false;
                 if (entry != null &&
-                    entry.asset != null &&
-                    EvoRuntime.Assets.TryAcquire(entry.asset.ToSource(), out SkeletonAssetLease tempLease))
+                    entry.asset != null)
                 {
+                    if (!EvoRuntime.Assets.TryAcquire(entry.asset.ToSource(), out SkeletonAssetLease tempLease)) continue;
                     using (tempLease)
                     {
                         applied = animator.SetExternalAttachment(entry.slot, tempLease.Asset, entry.sourceSkin, entry.sourceSlot, entry.sourceAttachment);
@@ -90,7 +90,7 @@ namespace SpriteEvo
                 }
                 if (!applied)
                 {
-                    activeExternalAttachments.RemoveAt(index);
+                    (prepared.rejectedExternal ??= []).Add(entry);
                 }
             }
         }

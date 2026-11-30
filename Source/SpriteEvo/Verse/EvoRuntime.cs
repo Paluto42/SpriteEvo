@@ -2,6 +2,8 @@ using Spine38.Waylith.Runtime;
 using Spine42.Waylith.Runtime;
 using SpriteEvo.Assets;
 using SpriteEvo.Runtime;
+using System;
+using Verse;
 
 namespace SpriteEvo
 {
@@ -16,6 +18,7 @@ namespace SpriteEvo
 
         internal static bool RegisterAdapter(ISpineRuntimeAdapter adapter)
         {
+            if (!UnityData.IsInMainThread) throw new InvalidOperationException("RegisterRuntimeAdapter requires the main thread.");
             if (adapter == null) return false;
 
             SpineRuntimeVersion version = adapter.Version;

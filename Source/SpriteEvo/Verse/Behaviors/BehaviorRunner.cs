@@ -138,11 +138,15 @@ namespace SpriteEvo.Behaviors
                     if (state != RunnerState.Attaching) break;
 
                     SkeletonBehavior behavior = pending[index];
+                    if (!behavior.TryBeginAttach())
+                    {
+                        Log.Error($"[SpriteEvo] Behavior '{behavior.GetType().FullName}' is already attached; the factory must return a separate instance.");
+                        continue;
+                    }
                     BehaviorContext behaviorContext = context.Bind(behavior);
                     bool attachSucceeded = false;
                     try
                     {
-                        behavior.InternalBeginAttach();
                         behavior.OnAttach(behaviorContext);
                         attachSucceeded = true;
                     }
@@ -201,6 +205,13 @@ namespace SpriteEvo.Behaviors
                 try
                 {
                     entry.Behavior.OnAnimationCompleted(entry.Context, track, animationName);
+                }
+                catch (Exception exception)
+                {
+                    LogException("OnAnimationCompleted", entry.Behavior, exception);
+                }
+                try
+                {
                     if (IsDispatchReady)
                     {
                         entry.Behavior.TaskHost?.NotifyAnimationCompleted(track, animationName);
@@ -208,7 +219,7 @@ namespace SpriteEvo.Behaviors
                 }
                 catch (Exception exception)
                 {
-                    LogException("OnAnimationCompleted", entry.Behavior, exception);
+                    LogException("TaskHost.NotifyAnimationCompleted", entry.Behavior, exception);
                 }
             }
         }
@@ -223,6 +234,13 @@ namespace SpriteEvo.Behaviors
                 try
                 {
                     entry.Behavior.OnAnimationEvent(entry.Context, in eventData);
+                }
+                catch (Exception exception)
+                {
+                    LogException("OnAnimationEvent", entry.Behavior, exception);
+                }
+                try
+                {
                     if (IsDispatchReady)
                     {
                         entry.Behavior.TaskHost?.NotifyAnimationEvent(in eventData);
@@ -230,7 +248,7 @@ namespace SpriteEvo.Behaviors
                 }
                 catch (Exception exception)
                 {
-                    LogException("OnAnimationEvent", entry.Behavior, exception);
+                    LogException("TaskHost.NotifyAnimationEvent", entry.Behavior, exception);
                 }
             }
         }
@@ -301,7 +319,13 @@ namespace SpriteEvo.Behaviors
                         {
                             handled = true;
                         }
-
+                    }
+                    catch (Exception exception)
+                    {
+                        LogException("OnAction", entry.Behavior, exception);
+                    }
+                    try
+                    {
                         if (IsDispatchReady && entry.Behavior.TaskHost != null && entry.Behavior.TaskHost.NotifyAction(in action))
                         {
                             handled = true;
@@ -309,7 +333,7 @@ namespace SpriteEvo.Behaviors
                     }
                     catch (Exception exception)
                     {
-                        LogException("OnAction", entry.Behavior, exception);
+                        LogException("TaskHost.NotifyAction", entry.Behavior, exception);
                     }
                 }
             }

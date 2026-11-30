@@ -81,10 +81,19 @@ namespace SpriteEvo.Runtime
 
             try
             {
+                List<Exception> errors = null;
                 for (int index = 0; index < waiters.Count; index++)
                 {
-                    waiters[index].TryCancelOnMainThread(CancellationToken.None);
+                    try
+                    {
+                        waiters[index].TryCancelOnMainThread(CancellationToken.None);
+                    }
+                    catch (Exception exception)
+                    {
+                        (errors ??= []).Add(exception);
+                    }
                 }
+                if (errors != null) throw new AggregateException(errors);
             }
             finally
             {
@@ -289,9 +298,8 @@ namespace SpriteEvo.Runtime
                 return false;
             }
 
-            if (!controller.SetAnimation(track, animationName, loop)) return false;
-
-            return ApplyFixedTimeScale(controller, track, animationName, targetDuration);
+            if (!TryGetFixedTimeScale(controller, animationName, targetDuration, out float scale)) return false;
+            return controller.SetAnimation(track, animationName, loop) && controller.SetTrackTimeScale(track, scale);
         }
 
         public static bool PlayAnimationInFixedTime(this ISkeletonController controller, int track, string animationName, bool loop, float targetDuration, float mixDuration)
@@ -307,22 +315,17 @@ namespace SpriteEvo.Runtime
                 return false;
             }
 
-            if (!controller.SetAnimation(track, animationName, loop, mixDuration)) return false;
-
-            return ApplyFixedTimeScale(controller, track, animationName, targetDuration);
+            if (!TryGetFixedTimeScale(controller, animationName, targetDuration, out float scale)) return false;
+            return controller.SetAnimation(track, animationName, loop, mixDuration) && controller.SetTrackTimeScale(track, scale);
         }
 
-        static bool ApplyFixedTimeScale(ISkeletonController controller, int track, string animationName, float targetDuration)
+        static bool TryGetFixedTimeScale(ISkeletonController controller, string animationName, float targetDuration, out float scale)
         {
-            if (!controller.TryGetAnimationDuration(animationName, out float rawDuration) || rawDuration <= 0.0001f)
-            {
-                return true;
-            }
+            scale = 0f;
+            if (!controller.TryGetAnimationDuration(animationName, out float duration) || duration <= 0f) return false;
 
-            float scaled = rawDuration / targetDuration;
-            if (!float.IsFinite(scaled)) return false;
-
-            return controller.SetTrackTimeScale(track, scaled);
+            scale = duration / targetDuration;
+            return float.IsFinite(scale) && scale > 0f;
         }
     }
 }

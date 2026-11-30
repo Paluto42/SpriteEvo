@@ -342,7 +342,7 @@ namespace SpriteEvo.Experimental
                 return;
             }
 
-            controller.SetAnimation(blinkTrack, blinkAnimation, false, mix);
+            if (!controller.SetAnimation(blinkTrack, blinkAnimation, false, mix)) return;
             await ctx.WaitComplete(blinkTrack, blinkAnimation);
             if (!ctx.DetachToken.IsCancellationRequested)
             {
@@ -352,11 +352,11 @@ namespace SpriteEvo.Experimental
 
         async EvoTask PlayReactionAsync(BehaviorContext ctx, string animationName)
         {
+            float mix = Mathf.Max(0f, trackMixDuration);
+            if (!ctx.Controller.SetAnimation(reactionTrack, animationName, false, mix)) return;
             reactionPlaying = true;
             try
             {
-                float mix = Mathf.Max(0f, trackMixDuration);
-                ctx.Controller.SetAnimation(reactionTrack, animationName, false, mix);
                 await ctx.WaitComplete(reactionTrack, animationName);
                 if (!ctx.DetachToken.IsCancellationRequested)
                 {

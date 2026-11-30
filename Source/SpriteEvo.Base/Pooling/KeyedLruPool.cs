@@ -10,6 +10,7 @@ namespace SpriteEvo.Pooling
         readonly Dictionary<TKey, TValue> entries = [];
         readonly LinkedList<TKey> idleOrder = new();
         readonly Dictionary<TKey, LinkedListNode<TKey>> idleNodes = [];
+        readonly Dictionary<TKey, HashSet<TValue>> replaced = [];
         int maxIdle;
 
         public KeyedLruPool(int maxIdle, Func<TValue, bool> isInUse, Action<TValue> onEvict)
@@ -67,16 +68,27 @@ namespace SpriteEvo.Pooling
         {
             if (key == null || value == null) return;
 
+            RemoveReplaced(key, value);
+            TValue evicted = null;
             if (entries.TryGetValue(key, out TValue previous) && !ReferenceEquals(previous, value))
             {
+                bool inUse = isInUse != null ? isInUse(previous) : !idleNodes.ContainsKey(key);
                 RemoveIdleNode(key);
-                entries[key] = value;
-                onEvict?.Invoke(previous);
+                if (inUse)
+                {
+                    if (!replaced.TryGetValue(key, out HashSet<TValue> retired))
+                    {
+                        retired = new(ReferenceEqualityComparer.Instance);
+                        replaced.Add(key, retired);
+                    }
+                    retired.Add(previous);
+                }
+                else
+                {
+                    evicted = previous;
+                }
             }
-            else
-            {
-                entries[key] = value;
-            }
+            entries[key] = value;
 
             if (active)
             {
@@ -88,6 +100,7 @@ namespace SpriteEvo.Pooling
                 // 刚加载完成的句柄可能马上被调用方 Retain，不在此处自淘汰；待归还闲置或缩容时释放。
                 TrimInternal(key, true);
             }
+            if (evicted != null) onEvict?.Invoke(evicted);
         }
 
         public void MarkActive(TKey key, TValue value)
@@ -102,10 +115,11 @@ namespace SpriteEvo.Pooling
 
         public void MarkIdle(TKey key, TValue value)
         {
-            if (key == null || value == null) return;
+            if (key == null || value == null) throw new InvalidOperationException("A null key or value cannot be returned to the pool.");
 
             if (!entries.TryGetValue(key, out TValue current) || !ReferenceEquals(current, value))
             {
+                if (!RemoveReplaced(key, value)) throw new InvalidOperationException($"Value does not belong to pool key '{key}'.");
                 onEvict?.Invoke(value);
 
                 return;
@@ -177,6 +191,13 @@ namespace SpriteEvo.Pooling
                     onEvict(evicted);
                 }
             }
+        }
+
+        bool RemoveReplaced(TKey key, TValue value)
+        {
+            if (!replaced.TryGetValue(key, out HashSet<TValue> retired) || !retired.Remove(value)) return false;
+            if (retired.Count == 0) replaced.Remove(key);
+            return true;
         }
 
         void TouchIdle(TKey key)

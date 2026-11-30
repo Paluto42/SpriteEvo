@@ -116,9 +116,9 @@ namespace SpriteEvo.Assets
             preloader.TryClaim(source, out ISkeletonPreparedAsset prepared, out Task<AssetPreloadResult> inFlightWork);
             assetPool.MarkLoading(source);
             ISkeletonPreparedAsset claimedPrepared = null;
+            ISkeletonBackendAsset backendAsset = null;
             try
             {
-                ISkeletonBackendAsset backendAsset = null;
                 if (prepared != null)
                 {
                     claimedPrepared = prepared;
@@ -167,10 +167,6 @@ namespace SpriteEvo.Assets
                         throw new InvalidDataException($"Runtime adapter '{adapter.GetType().Name}' returned null backend asset for '{source.Id}'.");
                     }
                 }
-
-                asset = new SkeletonDataAsset(source, backendAsset);
-                assetPool.MarkReady(source, asset);
-                return true;
             }
             catch (Exception exception) when (IsRecoverableLoadException(exception))
             {
@@ -187,10 +183,15 @@ namespace SpriteEvo.Assets
             {
                 claimedPrepared?.Dispose();
             }
+
+            asset = new SkeletonDataAsset(source, backendAsset);
+            assetPool.MarkReady(source, asset);
+            return true;
         }
 
         public void Clear()
         {
+            if (!UnityData.IsInMainThread) throw new InvalidOperationException("Clearing the asset service requires the main thread.");
             preloader.Clear();
             assetPool.Clear();
         }

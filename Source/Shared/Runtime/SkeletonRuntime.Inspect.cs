@@ -25,7 +25,7 @@ internal partial class SkeletonRuntime
     {
         if (results == null) return;
 
-        if (!disposed && asset != null)
+        if (!disposed)
         {
             asset.GetSkins(results);
             return;
@@ -50,7 +50,7 @@ internal partial class SkeletonRuntime
     {
         if (results == null) return;
 
-        if (!disposed && asset != null)
+        if (!disposed)
         {
             asset.GetAnimations(results);
             return;
@@ -62,7 +62,7 @@ internal partial class SkeletonRuntime
     {
         if (results == null) return;
 
-        if (!disposed && asset != null)
+        if (!disposed)
         {
             asset.GetAnimationEvents(animationName, results);
             return;
@@ -74,7 +74,7 @@ internal partial class SkeletonRuntime
     {
         if (results == null) return;
 
-        if (!disposed && asset != null)
+        if (!disposed)
         {
             asset.GetAtlasPages(results);
             return;
@@ -86,7 +86,7 @@ internal partial class SkeletonRuntime
     {
         if (results == null) return;
 
-        if (!disposed && asset != null)
+        if (!disposed)
         {
             asset.GetEvents(results);
             return;

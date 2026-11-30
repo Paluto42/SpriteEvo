@@ -83,9 +83,9 @@ namespace SpriteEvo.UI
             hasAutoBounds = false;
         }
 
-        void ReplayExplicitExternalAttachments(SkeletonAnimatorBase targetAnimator)
+        List<string> ReplayExplicitExternalAttachments(SkeletonAnimatorBase targetAnimator)
         {
-            if (explicitExternalAttachments == null || explicitExternalAttachments.Count == 0) return;
+            if (explicitExternalAttachments == null || explicitExternalAttachments.Count == 0) return null;
 
             List<string> staleSlots = null;
             foreach (KeyValuePair<string, ExplicitExternalAttachment> pair in explicitExternalAttachments)
@@ -99,12 +99,7 @@ namespace SpriteEvo.UI
                     staleSlots.Add(pair.Key);
                 }
             }
-            if (staleSlots == null) return;
-
-            for (int index = 0; index < staleSlots.Count; index++)
-            {
-                RemoveExplicitExternalAttachment(staleSlots[index]);
-            }
+            return staleSlots;
         }
 
         void RemoveExplicitExternalAttachment(string slotName)

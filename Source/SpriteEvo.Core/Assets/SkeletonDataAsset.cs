@@ -301,19 +301,21 @@ namespace SpriteEvo.Assets
             {
                 throw new ObjectDisposedException(nameof(SkeletonDataAsset));
             }
+            if (instanceCount == 0 && Pool == null) throw new InvalidOperationException($"Asset '{Source.Id}' has no pool on first retain.");
             instanceCount++;
             if (instanceCount == 1)
             {
-                Pool?.NotifyInUse(this);
+                Pool.NotifyInUse(this);
             }
         }
 
         internal void ReleaseInstance()
         {
-            if (instanceCount == 0) return;
+            if (instanceCount == 0) throw new InvalidOperationException($"Asset '{Source.Id}' released without a reference.");
+            if (instanceCount == 1 && Pool == null) throw new InvalidOperationException($"Asset '{Source.Id}' has no pool on last release.");
             if (--instanceCount == 0)
             {
-                Pool?.NotifyUnused(this);
+                Pool.NotifyUnused(this);
             }
         }
 

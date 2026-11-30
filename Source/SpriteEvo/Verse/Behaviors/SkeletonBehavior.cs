@@ -11,6 +11,7 @@ namespace SpriteEvo.Behaviors
     {
         BehaviorTaskHost taskHost;
         bool isDetached;
+        bool attached;
 
         protected CancellationToken DetachToken
         {
@@ -27,6 +28,7 @@ namespace SpriteEvo.Behaviors
             SkeletonBehavior clone = (SkeletonBehavior)MemberwiseClone();
             clone.taskHost = null;
             clone.isDetached = false;
+            clone.attached = false;
             return clone;
         }
 
@@ -74,10 +76,12 @@ namespace SpriteEvo.Behaviors
 
         internal CancellationToken InternalDetachToken => DetachToken;
 
-        internal void InternalBeginAttach()
+        internal bool TryBeginAttach()
         {
-            taskHost = null;
+            if (attached) return false;
+            attached = true;
             isDetached = false;
+            return true;
         }
 
         internal void InternalCancelTasks()
@@ -97,6 +101,7 @@ namespace SpriteEvo.Behaviors
                 taskHost.Dispose();
                 taskHost = null;
             }
+            attached = false;
         }
 
         internal BehaviorTaskHost GetOrCreateTaskHost()

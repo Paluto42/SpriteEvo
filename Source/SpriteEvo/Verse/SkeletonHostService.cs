@@ -17,6 +17,7 @@ namespace SpriteEvo
     {
         bool disposed;
 
+        internal int SceneGeneration { get; }
         public CompSkeletonPawn PawnOwner { get; }
         public CompSkeletonDirect DirectOwner { get; }
         public SpineSkeletonDef Def { get; }
@@ -30,8 +31,11 @@ namespace SpriteEvo
             CompSkeletonDirect directOwner,
             SpineSkeletonDef def,
             string variantId,
-            SkeletonAnimatorBase animator)
+            SkeletonAnimatorBase animator,
+            int sceneGeneration,
+            string channel)
         {
+            SceneGeneration = sceneGeneration;
             PawnOwner = pawnOwner;
             DirectOwner = directOwner;
             Def = def;
@@ -39,7 +43,6 @@ namespace SpriteEvo
             Animator = animator;
 
             SkeletonHostKind hostKind = pawnOwner != null ? SkeletonHostKind.MapPawn : SkeletonHostKind.MapThing;
-            string channel = pawnOwner != null ? pawnOwner.Channel : directOwner?.Channel;
             Pawn pawn = pawnOwner?.parent as Pawn;
             Thing thing = pawnOwner != null ? pawnOwner.parent : directOwner?.parent;
             ISkeletonController controller = pawnOwner != null ? pawnOwner : directOwner;
@@ -68,8 +71,14 @@ namespace SpriteEvo
             if (disposed) return;
 
             disposed = true;
-            Handle.MarkDisposed();
-            Animator?.Dispose();
+            try
+            {
+                Handle.MarkDisposed();
+            }
+            finally
+            {
+                Animator?.Dispose();
+            }
         }
     }
 
@@ -175,25 +184,43 @@ namespace SpriteEvo
         public bool TryCreatePawnCandidate(Pawn pawn, CompSkeletonPawn owner, SpineSkeletonDef def, string variantId, out SkeletonHostRecord record)
         {
             record = null;
-            if (isClearing || pawn == null || owner == null || def == null || string.IsNullOrEmpty(def.channel))
+            ArgumentNullException.ThrowIfNull(pawn);
+            ArgumentNullException.ThrowIfNull(owner);
+            ArgumentNullException.ThrowIfNull(def);
+            string channel = def.ResolveChannel();
+            if (!ReferenceEquals(owner.parent, pawn) || owner.Channel != channel)
             {
-                return false;
+                throw new ArgumentException("The component does not belong to the requested entity and channel.", nameof(owner));
             }
+            if (isClearing) return false;
 
+            int generation = sceneGeneration;
             bool strict = !def.HasVariants;
-            if (IsPawnChannelOwnedByOther(pawn, def.channel, owner) ||
+            if (IsPawnChannelOwnedByOther(pawn, channel, owner) ||
                 !TryCreateAnimator(def, variantId, strict, out SkeletonAnimatorBase animator))
             {
                 return false;
             }
 
-            record = new SkeletonHostRecord(owner, null, def, variantId, animator);
-            return true;
+            try
+            {
+                if (owner.Channel != channel || !ReferenceEquals(owner.parent, pawn) || generation != sceneGeneration) return false;
+                record = new SkeletonHostRecord(owner, null, def, variantId, animator, generation, channel);
+                return true;
+            }
+            finally
+            {
+                if (record == null) animator.Dispose();
+            }
         }
 
-        public void CommitPawnRecord(Pawn pawn, string channel, SkeletonHostRecord record)
+        public bool CommitPawnRecord(Pawn pawn, string channel, CompSkeletonPawn owner, SkeletonHostRecord record)
         {
-            CommitRecord(pawnRecords, pawn, channel, record, record?.PawnOwner);
+            if (owner == null || !ReferenceEquals(owner, record?.PawnOwner) || !ReferenceEquals(owner.parent, pawn) || owner.Channel != channel)
+            {
+                throw new ArgumentException("Candidate does not match the component or its channel.", nameof(record));
+            }
+            return CommitRecord(pawnRecords, pawn, channel, record, owner);
         }
 
         public bool IsThingChannelOwnedByOther(Thing thing, string channel, CompSkeletonDirect owner)
@@ -204,25 +231,43 @@ namespace SpriteEvo
         public bool TryCreateThingCandidate(Thing thing, CompSkeletonDirect owner, SpineSkeletonDef def, string variantId, out SkeletonHostRecord record)
         {
             record = null;
-            if (isClearing || thing == null || owner == null || def == null || string.IsNullOrEmpty(def.channel))
+            ArgumentNullException.ThrowIfNull(thing);
+            ArgumentNullException.ThrowIfNull(owner);
+            ArgumentNullException.ThrowIfNull(def);
+            string channel = def.ResolveChannel();
+            if (!ReferenceEquals(owner.parent, thing) || owner.Channel != channel)
             {
-                return false;
+                throw new ArgumentException("The component does not belong to the requested entity and channel.", nameof(owner));
             }
+            if (isClearing) return false;
 
+            int generation = sceneGeneration;
             bool strict = !def.HasVariants;
-            if (IsThingChannelOwnedByOther(thing, def.channel, owner) ||
+            if (IsThingChannelOwnedByOther(thing, channel, owner) ||
                 !TryCreateAnimator(def, variantId, strict, out SkeletonAnimatorBase animator))
             {
                 return false;
             }
 
-            record = new SkeletonHostRecord(null, owner, def, variantId, animator);
-            return true;
+            try
+            {
+                if (owner.Channel != channel || !ReferenceEquals(owner.parent, thing) || generation != sceneGeneration) return false;
+                record = new SkeletonHostRecord(null, owner, def, variantId, animator, generation, channel);
+                return true;
+            }
+            finally
+            {
+                if (record == null) animator.Dispose();
+            }
         }
 
-        public void CommitThingRecord(Thing thing, string channel, SkeletonHostRecord record)
+        public bool CommitThingRecord(Thing thing, string channel, CompSkeletonDirect owner, SkeletonHostRecord record)
         {
-            CommitRecord(thingRecords, thing, channel, record, record?.DirectOwner);
+            if (owner == null || !ReferenceEquals(owner, record?.DirectOwner) || !ReferenceEquals(owner.parent, thing) || owner.Channel != channel)
+            {
+                throw new ArgumentException("Candidate does not match the component or its channel.", nameof(record));
+            }
+            return CommitRecord(thingRecords, thing, channel, record, owner);
         }
 
         public void ReleaseThingRecord(Thing thing, string channel, SkeletonHostRecord record)
@@ -272,10 +317,10 @@ namespace SpriteEvo
 
         public void GetActiveHandles(List<SkeletonHandle> results)
         {
+            if (!UnityData.IsInMainThread) throw new InvalidOperationException("GetActiveHandles requires the main thread.");
             if (results == null) return;
 
             results.Clear();
-            if (!UnityData.IsInMainThread) return;
 
             CollectHandles(pawnRecords, results);
             CollectHandles(thingRecords, results);
@@ -373,7 +418,7 @@ namespace SpriteEvo
             return false;
         }
 
-        void CommitRecord<TEntity>(
+        bool CommitRecord<TEntity>(
             Dictionary<(TEntity, string), SkeletonHostRecord> table,
             TEntity entity,
             string channel,
@@ -381,23 +426,15 @@ namespace SpriteEvo
             ISceneResettable resettableOwner)
             where TEntity : class
         {
-            if (isClearing || entity == null || string.IsNullOrEmpty(channel) || resettableOwner == null)
+            if (entity == null || string.IsNullOrEmpty(channel) || record.Handle.Channel != channel ||
+                record.Def?.ResolveChannel() != channel || !ReferenceEquals(record.Handle.Thing, entity))
             {
-                if (isClearing)
-                {
-                    record?.Dispose();
-                }
-                return;
+                throw new ArgumentException("Candidate does not match the registered entity and channel.", nameof(record));
             }
+            if (isClearing || record.SceneGeneration != sceneGeneration || record.IsDisposed || !table.TryAdd((entity, channel), record)) return false;
 
-            (TEntity, string) key = (entity, channel);
-            if (table.TryGetValue(key, out SkeletonHostRecord existing) && !ReferenceEquals(existing, record))
-            {
-                existing.Dispose();
-            }
-
-            table[key] = record;
             RegisterSceneResettable(resettableOwner);
+            return true;
         }
 
         static void ReleaseRecord<TEntity>(

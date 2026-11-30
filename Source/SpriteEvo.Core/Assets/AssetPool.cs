@@ -52,11 +52,8 @@ namespace SpriteEvo.Assets
             get => assetPool.MaxIdle;
             set
             {
-                int clamped = Math.Clamp(value, 0, MaxConfigurableIdleAssets);
-                if (UnityData.IsInMainThread)
-                {
-                    assetPool.MaxIdle = clamped;
-                }
+                EnsureMainThread();
+                assetPool.MaxIdle = Math.Clamp(value, 0, MaxConfigurableIdleAssets);
             }
         }
 
@@ -67,6 +64,7 @@ namespace SpriteEvo.Assets
 
         public bool TryGetReady(SkeletonAssetSource source, out SkeletonDataAsset asset)
         {
+            EnsureMainThread();
             return assetPool.TryGet(source, out asset);
         }
 
@@ -86,10 +84,8 @@ namespace SpriteEvo.Assets
 
         public void Trim()
         {
-            if (UnityData.IsInMainThread)
-            {
-                assetPool.Trim();
-            }
+            EnsureMainThread();
+            assetPool.Trim();
         }
 
         // 卸载指定资产（仅当该资产已加载且当前无活跃实例引用时生效；若处于失败记录状态则同时清除失败标记）。
@@ -111,6 +107,7 @@ namespace SpriteEvo.Assets
         public void Clear()
         {
             // 常驻画布可以跨场景，仅淘汰闲置资源并清空加载中/失败记录。
+            EnsureMainThread();
             assetPool.Clear();
             loadStates.Clear();
         }
@@ -185,6 +182,11 @@ namespace SpriteEvo.Assets
             {
                 loadStates.Remove(removable[index]);
             }
+        }
+
+        static void EnsureMainThread()
+        {
+            if (!UnityData.IsInMainThread) throw new InvalidOperationException("Asset pool changes require the main thread.");
         }
 
         void OnAssetEvicted(SkeletonDataAsset asset)

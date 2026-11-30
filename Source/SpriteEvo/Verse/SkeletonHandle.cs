@@ -253,10 +253,10 @@ namespace SpriteEvo
                 }
             }
 
-            SkeletonControllerExtensions.CancelWaitersForController(this);
             completedHandlers = null;
             eventHandlers = null;
             eventDataHandlers = null;
+            SkeletonControllerExtensions.CancelWaitersForController(this);
         }
 
         void EnsureTargetEventsHooked()
