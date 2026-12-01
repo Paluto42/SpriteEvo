@@ -1,6 +1,7 @@
 using SpriteEvo.Assets;
 using SpriteEvo.Threading;
 using System;
+using System.Threading;
 using UnityEngine;
 using Verse;
 
@@ -8,6 +9,8 @@ namespace SpriteEvo
 {
     public class EvoSettings : ModSettings
     {
+        int mainThreadApplyQueued;
+
         public int maxIdleAssets = AssetPool.DefaultMaxIdleAssets;
 
         public bool autoPreload = true;
@@ -28,8 +31,24 @@ namespace SpriteEvo
 
         internal void Apply()
         {
-            maxIdleAssets = Mathf.Clamp(maxIdleAssets, 0, AssetPool.MaxConfigurableIdleAssets);
-            EvoRuntime.Assets.SetMaxIdleAssets(maxIdleAssets);
+            maxIdleAssets = Math.Clamp(maxIdleAssets, 0, AssetPool.MaxConfigurableIdleAssets);
+            if (UnityData.IsInMainThread)
+            {
+                EvoRuntime.Assets.SetMaxIdleAssets(maxIdleAssets);
+                return;
+            }
+
+            // Mod 构造与设置读档运行在 LongEvent 加载线程，资产池上限修改需切回主线程执行。
+            if (Interlocked.CompareExchange(ref mainThreadApplyQueued, 1, 0) == 0)
+            {
+                LongEventHandler.ExecuteWhenFinished(ApplyPendingOnMainThread);
+            }
+        }
+
+        void ApplyPendingOnMainThread()
+        {
+            Interlocked.Exchange(ref mainThreadApplyQueued, 0);
+            Apply();
         }
     }
 
