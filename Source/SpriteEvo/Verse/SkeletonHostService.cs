@@ -183,35 +183,8 @@ namespace SpriteEvo
 
         public bool TryCreatePawnCandidate(Pawn pawn, CompSkeletonPawn owner, SpineSkeletonDef def, string variantId, out SkeletonHostRecord record)
         {
-            record = null;
             ArgumentNullException.ThrowIfNull(pawn);
-            ArgumentNullException.ThrowIfNull(owner);
-            ArgumentNullException.ThrowIfNull(def);
-            string channel = def.ResolveChannel();
-            if (!ReferenceEquals(owner.parent, pawn) || owner.Channel != channel)
-            {
-                throw new ArgumentException("The component does not belong to the requested entity and channel.", nameof(owner));
-            }
-            if (isClearing) return false;
-
-            int generation = sceneGeneration;
-            bool strict = !def.HasVariants;
-            if (IsPawnChannelOwnedByOther(pawn, channel, owner) ||
-                !TryCreateAnimator(def, variantId, strict, out SkeletonAnimatorBase animator))
-            {
-                return false;
-            }
-
-            try
-            {
-                if (owner.Channel != channel || !ReferenceEquals(owner.parent, pawn) || generation != sceneGeneration) return false;
-                record = new SkeletonHostRecord(owner, null, def, variantId, animator, generation, channel);
-                return true;
-            }
-            finally
-            {
-                if (record == null) animator.Dispose();
-            }
+            return TryCreateCandidate(pawnRecords, pawn, owner, def, variantId, static entry => entry.PawnOwner, "Pawn", out record);
         }
 
         public bool CommitPawnRecord(Pawn pawn, string channel, CompSkeletonPawn owner, SkeletonHostRecord record)
@@ -230,12 +203,27 @@ namespace SpriteEvo
 
         public bool TryCreateThingCandidate(Thing thing, CompSkeletonDirect owner, SpineSkeletonDef def, string variantId, out SkeletonHostRecord record)
         {
-            record = null;
             ArgumentNullException.ThrowIfNull(thing);
+            return TryCreateCandidate(thingRecords, thing, owner, def, variantId, static entry => entry.DirectOwner, "Thing", out record);
+        }
+
+        bool TryCreateCandidate<TEntity, TOwner>(
+            Dictionary<(TEntity, string), SkeletonHostRecord> table,
+            TEntity entity,
+            TOwner owner,
+            SpineSkeletonDef def,
+            string variantId,
+            Func<SkeletonHostRecord, TOwner> ownerSelector,
+            string entityKind,
+            out SkeletonHostRecord record)
+            where TEntity : Thing
+            where TOwner : CompSkeletonBase
+        {
+            record = null;
             ArgumentNullException.ThrowIfNull(owner);
             ArgumentNullException.ThrowIfNull(def);
             string channel = def.ResolveChannel();
-            if (!ReferenceEquals(owner.parent, thing) || owner.Channel != channel)
+            if (!ReferenceEquals(owner.parent, entity) || owner.Channel != channel)
             {
                 throw new ArgumentException("The component does not belong to the requested entity and channel.", nameof(owner));
             }
@@ -243,7 +231,7 @@ namespace SpriteEvo
 
             int generation = sceneGeneration;
             bool strict = !def.HasVariants;
-            if (IsThingChannelOwnedByOther(thing, channel, owner) ||
+            if (IsChannelOwnedByOther(table, entity, channel, owner, ownerSelector, entityKind) ||
                 !TryCreateAnimator(def, variantId, strict, out SkeletonAnimatorBase animator))
             {
                 return false;
@@ -251,8 +239,8 @@ namespace SpriteEvo
 
             try
             {
-                if (owner.Channel != channel || !ReferenceEquals(owner.parent, thing) || generation != sceneGeneration) return false;
-                record = new SkeletonHostRecord(null, owner, def, variantId, animator, generation, channel);
+                if (owner.Channel != channel || !ReferenceEquals(owner.parent, entity) || generation != sceneGeneration) return false;
+                record = new SkeletonHostRecord(owner as CompSkeletonPawn, owner as CompSkeletonDirect, def, variantId, animator, generation, channel);
                 return true;
             }
             finally

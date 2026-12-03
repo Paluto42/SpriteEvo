@@ -194,12 +194,7 @@ namespace SpriteEvo.Runtime
 
             SkeletonFacing? geometryFacing = ResolveGeometryFacing(facing);
             int cacheSlot = UsesSlotFiltering || UsesAnimPrefixes ? (int)facing : 0;
-            long perfStart = SkeletonPerfStats.BeginTimestamp();
-            renderInstance.PrepareGeometry(geometryFacing);
-            if (perfStart != 0)
-            {
-                SkeletonPerfStats.RecordPrepareGeometry(perfStart);
-            }
+            PrepareInstanceGeometry(renderInstance, geometryFacing);
             if (IsDisposed || renderFace.Instance == null) return null;
 
             return UpdateMeshSlot(
@@ -220,12 +215,7 @@ namespace SpriteEvo.Runtime
             if (!TryPrepareRenderInstance(targetFacing, out _, out ISkeletonInstance renderInstance)) return null;
 
             SkeletonFacing? geometryFacing = ResolveGeometryFacing(targetFacing);
-            long perfStart = SkeletonPerfStats.BeginTimestamp();
-            renderInstance.PrepareGeometry(geometryFacing);
-            if (perfStart != 0)
-            {
-                SkeletonPerfStats.RecordPrepareGeometry(perfStart);
-            }
+            PrepareInstanceGeometry(renderInstance, geometryFacing);
             return IsDisposed ? null : renderInstance;
         }
 
@@ -260,9 +250,12 @@ namespace SpriteEvo.Runtime
         {
             if (entries == null) return;
 
-            entries.Clear();
             ISkeletonInstance active = ActiveInstance;
-            if (active == null) return;
+            if (active == null)
+            {
+                entries.Clear();
+                return;
+            }
 
             active.ReadTrack(track, entries);
             if (UsesAnimPrefixes)

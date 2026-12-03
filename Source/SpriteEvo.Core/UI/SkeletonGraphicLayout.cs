@@ -1,5 +1,6 @@
 using SpriteEvo.Runtime;
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityStubs.Gui;
@@ -8,6 +9,11 @@ namespace SpriteEvo.UI
 {
     internal static class SkeletonGraphicLayout
     {
+        const byte AutoBoundsAlphaThreshold = 16;
+        const int TrimmedBoundsMinVertices = 48;
+        const float TrimmedBoundsLowQuantile = 0.15f;
+        const float TrimmedBoundsHighQuantile = 0.85f;
+        const float TrimmedBoundsExpansion = 0.30f;
         internal static void ComputeTransform(
             ISkeletonInstance instance,
             in SkeletonGraphicOptions uiOptions,
@@ -200,49 +206,118 @@ namespace SpriteEvo.UI
             return true;
         }
 
+        // 优先忽略非 Normal 混合特效层与近透明槽位，并对复杂网格按主体分位数裁边，防止巨型背景/特效把构图拉偏。
         static bool TryMeasureSkeletonBounds(ISkeletonInstance instance, out Vector2 min, out Vector2 max)
         {
-            bool found = false;
-            float minX = float.MaxValue;
-            float minY = float.MaxValue;
-            float maxX = float.MinValue;
-            float maxY = float.MinValue;
+            if (TryMeasureSkeletonBoundsPass(instance, true, out min, out max)) return true;
 
+            return TryMeasureSkeletonBoundsPass(instance, false, out min, out max);
+        }
+
+        static bool TryMeasureSkeletonBoundsPass(ISkeletonInstance instance, bool normalOpaqueOnly, out Vector2 min, out Vector2 max)
+        {
+            int capacity = 0;
             for (int segIndex = 0; segIndex < instance.SegmentCount; segIndex++)
             {
                 SkeletonDrawSegment segment = instance.GetSegment(segIndex);
-                if (segment.Positions == null || segment.Indices == null) continue;
+                if (!ShouldIncludeSegmentInAutoBounds(in segment, normalOpaqueOnly)) continue;
 
-                int vertexCount = segment.Positions.Count;
-                for (int i = 0; i < segment.Indices.Count; i++)
-                {
-                    int idx = segment.Indices[i];
-                    if ((uint)idx >= (uint)vertexCount) continue;
-
-                    Vector2 pos = segment.Positions[idx];
-                    if (pos.x < minX)
-                    {
-                        minX = pos.x;
-                    }
-                    if (pos.x > maxX)
-                    {
-                        maxX = pos.x;
-                    }
-                    if (pos.y < minY)
-                    {
-                        minY = pos.y;
-                    }
-                    if (pos.y > maxY)
-                    {
-                        maxY = pos.y;
-                    }
-                    found = true;
-                }
+                capacity += segment.Positions.Count;
             }
 
-            min = found ? new Vector2(minX, minY) : Vector2.zero;
-            max = found ? new Vector2(maxX, maxY) : Vector2.zero;
-            return found;
+            if (capacity <= 0)
+            {
+                min = Vector2.zero;
+                max = Vector2.zero;
+                return false;
+            }
+
+            float[] xs = ArrayPool<float>.Shared.Rent(capacity);
+            float[] ys = ArrayPool<float>.Shared.Rent(capacity);
+            try
+            {
+                int count = 0;
+                float minX = float.MaxValue;
+                float minY = float.MaxValue;
+                float maxX = float.MinValue;
+                float maxY = float.MinValue;
+
+                for (int segIndex = 0; segIndex < instance.SegmentCount; segIndex++)
+                {
+                    SkeletonDrawSegment segment = instance.GetSegment(segIndex);
+                    if (!ShouldIncludeSegmentInAutoBounds(in segment, normalOpaqueOnly)) continue;
+
+                    List<Vector2> positions = segment.Positions;
+                    List<Color32> colors = segment.Colors;
+                    bool checkAlpha = normalOpaqueOnly && colors != null && colors.Count >= positions.Count;
+                    for (int i = 0; i < positions.Count; i++)
+                    {
+                        if (checkAlpha && colors[i].a < AutoBoundsAlphaThreshold) continue;
+
+                        Vector2 pos = positions[i];
+                        if (!float.IsFinite(pos.x) || !float.IsFinite(pos.y)) continue;
+
+                        xs[count] = pos.x;
+                        ys[count] = pos.y;
+                        count++;
+                        if (pos.x < minX) minX = pos.x;
+                        if (pos.x > maxX) maxX = pos.x;
+                        if (pos.y < minY) minY = pos.y;
+                        if (pos.y > maxY) maxY = pos.y;
+                    }
+                }
+
+                if (count <= 0)
+                {
+                    min = Vector2.zero;
+                    max = Vector2.zero;
+                    return false;
+                }
+
+                if (count >= TrimmedBoundsMinVertices)
+                {
+                    ComputeTrimmedAxisBounds(xs, count, minX, maxX, out minX, out maxX);
+                    ComputeTrimmedAxisBounds(ys, count, minY, maxY, out minY, out maxY);
+                }
+
+                min = new Vector2(minX, minY);
+                max = new Vector2(maxX, maxY);
+                return true;
+            }
+            finally
+            {
+                ArrayPool<float>.Shared.Return(xs);
+                ArrayPool<float>.Shared.Return(ys);
+            }
+        }
+
+        static bool ShouldIncludeSegmentInAutoBounds(in SkeletonDrawSegment segment, bool normalOpaqueOnly)
+        {
+            if (segment.Positions == null || segment.Indices == null || segment.Indices.Count < 3) return false;
+            if (normalOpaqueOnly && segment.BlendMode != SkeletonBlendMode.Normal) return false;
+
+            return segment.Positions.Count > 0;
+        }
+
+        static void ComputeTrimmedAxisBounds(float[] values, int count, float fullMin, float fullMax, out float trimmedMin, out float trimmedMax)
+        {
+            Array.Sort(values, 0, count);
+            int lowIndex = Math.Clamp((int)((count - 1) * TrimmedBoundsLowQuantile), 0, count - 1);
+            int highIndex = Math.Clamp((int)((count - 1) * TrimmedBoundsHighQuantile), lowIndex, count - 1);
+            float coreMin = values[lowIndex];
+            float coreMax = values[highIndex];
+            float coreSpan = coreMax - coreMin;
+            if (coreSpan <= 0.0001f)
+            {
+                trimmedMin = fullMin;
+                trimmedMax = fullMax;
+                return;
+            }
+
+            // 以主体分位区间向两侧各外扩 30% 并钳位到真实包围盒，紧凑小人无裁切、巨幅背景/粒子被截除。
+            float margin = coreSpan * TrimmedBoundsExpansion;
+            trimmedMin = Math.Max(fullMin, coreMin - margin);
+            trimmedMax = Math.Min(fullMax, coreMax + margin);
         }
 
         static int Outside(Vector2 position, in Rect frame)

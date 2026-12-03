@@ -14,7 +14,15 @@ namespace SpriteEvo
             string sourceSlot,
             string sourceAttachment)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread ||
+                string.IsNullOrEmpty(slotName) ||
+                sourceAsset == null ||
+                sourceAsset.IsDisposed ||
+                string.IsNullOrEmpty(sourceSlot) ||
+                string.IsNullOrEmpty(sourceAttachment))
+            {
+                return false;
+            }
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.SetExternalAttachment(slotName, sourceAsset, sourceSkin, sourceSlot, sourceAttachment))
@@ -34,7 +42,14 @@ namespace SpriteEvo
             string sourceSlot,
             string sourceAttachment)
         {
-            if (!UnityData.IsInMainThread || sourceAssetDef == null) return false;
+            if (!UnityData.IsInMainThread ||
+                string.IsNullOrEmpty(slotName) ||
+                sourceAssetDef == null ||
+                string.IsNullOrEmpty(sourceSlot) ||
+                string.IsNullOrEmpty(sourceAttachment))
+            {
+                return false;
+            }
 
             // 先确保宿主动画器就绪，再临时持有来源资产引用，防止空闲缓存上限为 0 时在加载宿主途中淘汰来源。
             SkeletonAnimatorBase animator = ensureAnimator();
@@ -56,7 +71,7 @@ namespace SpriteEvo
 
         internal bool ClearExternalAttachment(string slotName)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(slotName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.ClearExternalAttachment(slotName)) return false;

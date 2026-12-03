@@ -87,6 +87,10 @@ namespace SpriteEvo
                 Vector3 resolvedOffset = !properties.hasDrawOffsetOverride && properties.facingDraw != null
                     ? properties.facingDraw.ResolveOffset(parms.facing, properties.drawOffset)
                     : properties.drawOffset;
+                if (parms.Portrait && properties.portraitOffset != Vector3.zero)
+                {
+                    resolvedOffset += properties.portraitOffset;
+                }
                 Vector3 extraOffset = properties.ignoreBodyRotation
                     ? GetInverseRootRotation(parms) * resolvedOffset
                     : resolvedOffset;
@@ -123,7 +127,16 @@ namespace SpriteEvo
             }
             if (node is PawnRenderNode_Skeleton spine)
             {
-                bool flipX = spine.Comp.GetEffectiveFlipX(parms.facing);
+                // 肖像绘制遵循原版固定正面语义，不继承地图 KeepHorizontal 的最后东西朝向记忆。
+                bool flipX;
+                if (parms.Portrait && node.Props is PawnRenderNodeProperties_Skeleton portraitProps && portraitProps.portraitFlipX.HasValue)
+                {
+                    flipX = portraitProps.portraitFlipX.Value;
+                }
+                else
+                {
+                    flipX = spine.Comp.GetEffectiveFlipX(parms.facing, !parms.Portrait);
+                }
                 if (parms.flipHead && node.Props?.parentTagDef == PawnRenderNodeTagDefOf.Head)
                 {
                     flipX = !flipX;

@@ -197,9 +197,8 @@ namespace SpriteEvo.Assets
             return material;
         }
 
-        internal Material GetDepthMaskMaterial(SkeletonDrawSegment segment, Color tint, int? renderQueue, float alphaCutoff)
+        internal Material GetDepthMaskMaterial(SkeletonDrawSegment segment, Color tint, int? renderQueue, float clampedCutoff)
         {
-            float clampedCutoff = float.IsFinite(alphaCutoff) ? Mathf.Clamp(alphaCutoff, 0.001f, 0.999f) : 0.25f;
             int cutoffBits = BitConverter.SingleToInt32Bits(clampedCutoff);
             (Texture2D, Color, int?, int) key = (segment.Texture, tint, renderQueue, cutoffBits);
 

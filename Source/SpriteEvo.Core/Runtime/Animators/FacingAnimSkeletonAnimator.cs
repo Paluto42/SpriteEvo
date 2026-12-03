@@ -126,12 +126,7 @@ namespace SpriteEvo.Runtime
             }
 
             SkeletonFacing? geometryFacing = ResolveGeometryFacing(facing);
-            long perfStart = SkeletonPerfStats.BeginTimestamp();
-            renderInstance.PrepareGeometry(geometryFacing);
-            if (perfStart != 0)
-            {
-                SkeletonPerfStats.RecordPrepareGeometry(perfStart);
-            }
+            PrepareInstanceGeometry(renderInstance, geometryFacing);
             if (IsDisposed || instance == null) return null;
 
             return UpdateMeshSlot(normalMeshes, ref effectMeshes, (int)facing, renderInstance, asset, maxSlotDepthSpan, effect);
@@ -149,22 +144,12 @@ namespace SpriteEvo.Runtime
                 if (auxiliary != null)
                 {
                     SyncPortraitInstance(auxiliary, targetFacing);
-                    long auxStart = SkeletonPerfStats.BeginTimestamp();
-                    auxiliary.PrepareGeometry(geometryFacing);
-                    if (auxStart != 0)
-                    {
-                        SkeletonPerfStats.RecordPrepareGeometry(auxStart);
-                    }
+                    PrepareInstanceGeometry(auxiliary, geometryFacing);
                     return IsDisposed ? null : auxiliary;
                 }
             }
 
-            long perfStart = SkeletonPerfStats.BeginTimestamp();
-            instance.PrepareGeometry(geometryFacing);
-            if (perfStart != 0)
-            {
-                SkeletonPerfStats.RecordPrepareGeometry(perfStart);
-            }
+            PrepareInstanceGeometry(instance, geometryFacing);
             return IsDisposed ? null : instance;
         }
 
@@ -190,9 +175,11 @@ namespace SpriteEvo.Runtime
         public override void ReadTrack(int track, List<TrackEntry> entries)
         {
             if (entries == null) return;
-
-            entries.Clear();
-            if (IsDisposed || instance == null) return;
+            if (IsDisposed || instance == null)
+            {
+                entries.Clear();
+                return;
+            }
 
             instance.ReadTrack(track, entries);
             for (int index = 0; index < entries.Count; index++)

@@ -66,12 +66,7 @@ namespace SpriteEvo.Runtime
 
             SkeletonFacing? geometryFacing = ResolveGeometryFacing(facing);
             int cacheSlot = ResolveMeshSlot(facing);
-            long perfStart = SkeletonPerfStats.BeginTimestamp();
-            instance.PrepareGeometry(geometryFacing);
-            if (perfStart != 0)
-            {
-                SkeletonPerfStats.RecordPrepareGeometry(perfStart);
-            }
+            PrepareInstanceGeometry(instance, geometryFacing);
             if (IsDisposed || instance == null) return null;
 
             return UpdateMeshSlot(normalMeshes, ref effectMeshes, cacheSlot, instance, asset, maxSlotDepthSpan, effect);
@@ -82,12 +77,7 @@ namespace SpriteEvo.Runtime
             if (IsDisposed || instance == null) return null;
 
             SkeletonFacing? geometryFacing = ResolveGeometryFacing(facing);
-            long perfStart = SkeletonPerfStats.BeginTimestamp();
-            instance.PrepareGeometry(geometryFacing);
-            if (perfStart != 0)
-            {
-                SkeletonPerfStats.RecordPrepareGeometry(perfStart);
-            }
+            PrepareInstanceGeometry(instance, geometryFacing);
             return IsDisposed ? null : instance;
         }
 

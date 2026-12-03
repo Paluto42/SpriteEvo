@@ -21,7 +21,7 @@ namespace SpriteEvo.Rendering
         // 计算两个颜色的逐通道乘积。
         public static Color Multiply(in Color left, in Color right)
         {
-            return new Color(left.r * right.r, left.g * right.g, left.b * right.b, left.a * right.a);
+            return left * right;
         }
 
         // 判断颜色四个通道是否均为有限数值。

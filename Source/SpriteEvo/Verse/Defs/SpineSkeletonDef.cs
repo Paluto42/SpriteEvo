@@ -208,6 +208,10 @@ namespace SpriteEvo
         public float baseLayer;
 
         public RenderNodeSkipFlags skipNodes;
+
+        public Vector3 portraitOffset = Vector3.zero;
+
+        public bool? portraitFlipX;
     }
 
     public class SpineSkeletonDef : SkeletonDefBase
@@ -269,6 +273,10 @@ namespace SpriteEvo
                 if (!float.IsFinite(pawnRender.baseLayer))
                 {
                     yield return $"{defName}: pawnRender.baseLayer must be finite.";
+                }
+                if (!float.IsFinite(pawnRender.portraitOffset.x) || !float.IsFinite(pawnRender.portraitOffset.y) || !float.IsFinite(pawnRender.portraitOffset.z))
+                {
+                    yield return $"{defName}: pawnRender.portraitOffset must be finite.";
                 }
             }
 

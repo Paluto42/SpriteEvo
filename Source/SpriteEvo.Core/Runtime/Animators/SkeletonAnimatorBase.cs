@@ -1,4 +1,5 @@
 using SpriteEvo.Assets;
+using SpriteEvo.Profiler;
 using SpriteEvo.Rendering;
 using System;
 using System.Collections.Generic;
@@ -847,6 +848,16 @@ namespace SpriteEvo.Runtime
                 meshRender.WriteDepth,
                 meshRender.DepthAlphaCutoff);
             return meshes;
+        }
+
+        protected static void PrepareInstanceGeometry(ISkeletonInstance target, SkeletonFacing? geometryFacing)
+        {
+            long perfStart = SkeletonPerfStats.BeginTimestamp();
+            target.PrepareGeometry(geometryFacing);
+            if (perfStart != 0)
+            {
+                SkeletonPerfStats.RecordPrepareGeometry(perfStart);
+            }
         }
 
         protected static void DisposeMeshSlots(SkeletonMapMeshes[] slots)

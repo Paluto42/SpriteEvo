@@ -344,11 +344,9 @@ namespace SpriteEvo.UI
             {
                 if (skinExplicitlySet)
                 {
-                    if (!string.IsNullOrEmpty(previousAnimator.CurrentSkin) && nextAnimator.HasSkin(previousAnimator.CurrentSkin))
-                    {
-                        nextAnimator.SetSkin(previousAnimator.CurrentSkin);
-                    }
-                    else
+                    string previousSkin = previousAnimator.CurrentSkin;
+                    if (string.IsNullOrEmpty(previousSkin) ||
+                        (nextAnimator.CurrentSkin != previousSkin && !nextAnimator.SetSkin(previousSkin)))
                     {
                         keepSkin = false;
                     }

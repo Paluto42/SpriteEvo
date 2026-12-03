@@ -154,7 +154,7 @@ namespace SpriteEvo.Experimental
 
             if (action.Id == FacialExpressionUtil.ActionBlink)
             {
-                if (string.IsNullOrEmpty(blinkAnimation) || !ctx.Controller.HasAnimation(blinkAnimation)) return false;
+                if (!ctx.Controller.HasAnimation(blinkAnimation)) return false;
 
                 PlayBlinkAsync(ctx).Forget();
                 return true;
@@ -162,7 +162,7 @@ namespace SpriteEvo.Experimental
 
             if (action.Id == FacialExpressionUtil.ActionShock)
             {
-                if (string.IsNullOrEmpty(shockReactionAnimation) || !ctx.Controller.HasAnimation(shockReactionAnimation)) return false;
+                if (!ctx.Controller.HasAnimation(shockReactionAnimation)) return false;
 
                 PlayReactionAsync(ctx, shockReactionAnimation).Forget();
                 return true;
@@ -170,7 +170,7 @@ namespace SpriteEvo.Experimental
 
             if (action.Id == FacialExpressionUtil.ActionReaction)
             {
-                if (string.IsNullOrEmpty(action.Payload) || !ctx.Controller.HasAnimation(action.Payload)) return false;
+                if (!ctx.Controller.HasAnimation(action.Payload)) return false;
 
                 PlayReactionAsync(ctx, action.Payload).Forget();
                 return true;
@@ -319,7 +319,7 @@ namespace SpriteEvo.Experimental
                 if (ctx.DetachToken.IsCancellationRequested) break;
 
                 if (reactionPlaying || !CanBlink(ctx.Pawn)) continue;
-                if (string.IsNullOrEmpty(blinkAnimation) || !ctx.Controller.HasAnimation(blinkAnimation)) continue;
+                if (!ctx.Controller.HasAnimation(blinkAnimation)) continue;
 
                 await PlayBlinkAsync(ctx);
             }

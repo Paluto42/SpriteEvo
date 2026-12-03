@@ -46,7 +46,7 @@ namespace SpriteEvo
 
         internal bool SetAnimation(int track, string animationName, bool loop)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || track < 0 || string.IsNullOrEmpty(animationName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.SetAnimation(track, animationName, loop)) return false;
@@ -62,7 +62,7 @@ namespace SpriteEvo
 
         internal bool SetAnimation(int track, string animationName, bool loop, float mixDuration)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || track < 0 || string.IsNullOrEmpty(animationName) || !float.IsFinite(mixDuration) || mixDuration < 0f) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.SetAnimation(track, animationName, loop, mixDuration)) return false;
@@ -78,7 +78,7 @@ namespace SpriteEvo
 
         internal bool AddAnimation(int track, string animationName, bool loop, float delay)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || track < 0 || string.IsNullOrEmpty(animationName) || !float.IsFinite(delay)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.AddAnimation(track, animationName, loop, delay);
@@ -86,7 +86,7 @@ namespace SpriteEvo
 
         internal bool AddAnimation(int track, string animationName, bool loop, float delay, float mixDuration)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || track < 0 || string.IsNullOrEmpty(animationName) || !float.IsFinite(delay) || !float.IsFinite(mixDuration) || mixDuration < 0f) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.AddAnimation(track, animationName, loop, delay, mixDuration);
@@ -94,7 +94,7 @@ namespace SpriteEvo
 
         internal bool SetEmptyAnimation(int track, float mixDuration)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || track < 0 || !float.IsFinite(mixDuration) || mixDuration < 0f) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.SetEmptyAnimation(track, mixDuration)) return false;
@@ -110,7 +110,7 @@ namespace SpriteEvo
 
         internal bool AddEmptyAnimation(int track, float mixDuration, float delay)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || track < 0 || !float.IsFinite(mixDuration) || mixDuration < 0f || !float.IsFinite(delay)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.AddEmptyAnimation(track, mixDuration, delay);
@@ -140,14 +140,19 @@ namespace SpriteEvo
             return track == 0 && activeLoop;
         }
 
-        bool TryFindSavedCurrentEntry(int track, out TrackEntry current)
+        internal bool TryFindSavedCurrentEntry(int track, out TrackEntry current)
+        {
+            return TryFindSavedCurrentEntry(savedTracks, track, out current);
+        }
+
+        internal static bool TryFindSavedCurrentEntry(List<TrackState> tracks, int track, out TrackEntry current)
         {
             current = null;
-            if (savedTracks == null) return false;
+            if (tracks == null) return false;
 
-            for (int index = 0; index < savedTracks.Count; index++)
+            for (int index = 0; index < tracks.Count; index++)
             {
-                TrackState state = savedTracks[index];
+                TrackState state = tracks[index];
                 if (state == null || state.track != track || state.entries == null) continue;
 
                 for (int entryIndex = 0; entryIndex < state.entries.Count; entryIndex++)
@@ -165,7 +170,7 @@ namespace SpriteEvo
 
         internal bool HasAnimation(string animationName)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(animationName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.HasAnimation(animationName);
@@ -173,7 +178,7 @@ namespace SpriteEvo
 
         internal bool HasSkin(string skinName)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(skinName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.HasSkin(skinName);
@@ -181,7 +186,7 @@ namespace SpriteEvo
 
         internal bool HasSlot(string slotName)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(slotName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.HasSlot(slotName);
@@ -189,7 +194,7 @@ namespace SpriteEvo
 
         internal bool HasAttachment(string slotName, string attachmentName)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(slotName) || string.IsNullOrEmpty(attachmentName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.HasAttachment(slotName, attachmentName);
@@ -198,7 +203,7 @@ namespace SpriteEvo
         internal bool TryGetAnimationDuration(string animationName, out float duration)
         {
             duration = 0f;
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(animationName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.TryGetAnimationDuration(animationName, out duration);
@@ -206,7 +211,7 @@ namespace SpriteEvo
 
         internal bool SetTrackTimeScale(int track, float timeScale)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || track < 0 || !float.IsFinite(timeScale) || timeScale < 0f) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.SetTrackTimeScale(track, timeScale);
@@ -214,7 +219,7 @@ namespace SpriteEvo
 
         internal bool SetTrackAlpha(int track, float alpha)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || track < 0 || !float.IsFinite(alpha) || alpha < 0f || alpha > 1f) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.SetTrackAlpha(track, alpha);
@@ -222,7 +227,7 @@ namespace SpriteEvo
 
         internal bool ClearTrack(int track)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || track < 0) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.ClearTrack(track)) return false;
@@ -239,7 +244,7 @@ namespace SpriteEvo
         internal bool TryGetBoneLocalPosition(string boneName, out Vector2 position)
         {
             position = Vector2.zero;
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(boneName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.TryGetBoneLocalPosition(boneName, out position);
@@ -248,7 +253,7 @@ namespace SpriteEvo
         internal bool TryGetBoneLocalTransform(string boneName, out SkeletonBoneTransform transform)
         {
             transform = default;
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(boneName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.TryGetBoneLocalTransform(boneName, out transform);
@@ -256,7 +261,7 @@ namespace SpriteEvo
 
         internal bool SetSkin(string skinName)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(skinName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.SetSkin(skinName)) return false;
@@ -324,7 +329,7 @@ namespace SpriteEvo
 
         internal bool SetAttachment(string slotName, string attachmentName)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(slotName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.SetAttachment(slotName, attachmentName)) return false;
@@ -336,7 +341,7 @@ namespace SpriteEvo
 
         internal bool SetSlotColor(string slotName, Color color)
         {
-            if (!UnityData.IsInMainThread || !SkeletonHostUtil.IsFiniteColor(color)) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(slotName) || !SkeletonHostUtil.IsFiniteColor(color)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.SetSlotColor(slotName, color)) return false;
@@ -347,7 +352,7 @@ namespace SpriteEvo
 
         internal bool ClearSlotColor(string slotName)
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(slotName)) return false;
 
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.ClearSlotColor(slotName)) return false;
@@ -552,14 +557,9 @@ namespace SpriteEvo
         {
             if (animator == null) return;
 
-            if (skinExplicitlySet && !string.IsNullOrEmpty(activeSkin) && animator.HasSkin(activeSkin))
-            {
-                if (animator.CurrentSkin != activeSkin)
-                {
-                    animator.SetSkin(activeSkin);
-                }
-            }
-            else
+            if (!skinExplicitlySet ||
+                string.IsNullOrEmpty(activeSkin) ||
+                (animator.CurrentSkin != activeSkin && !animator.SetSkin(activeSkin)))
             {
                 prepared.skin = animator.CurrentSkin;
                 prepared.skinExplicitlySet = false;
@@ -657,15 +657,8 @@ namespace SpriteEvo
 
             if (string.IsNullOrEmpty(target.GetAnimation(0)))
             {
-                SkeletonModelVariant variant = def?.ResolveVariant(variantId);
-                string fallbackIdle = !string.IsNullOrEmpty(variant?.idleAnimation)
-                    ? variant.idleAnimation
-                    : def?.properties?.idleAnimation;
-                bool fallbackLoop = def != null ? def.ResolveLoop(variantId) : (variant?.loop ?? true);
-                if (!string.IsNullOrEmpty(fallbackIdle) && target.HasAnimation(fallbackIdle))
-                {
-                    target.SetAnimation(0, fallbackIdle, fallbackLoop);
-                }
+                SkeletonDefaults defaults = SkeletonDefaults.ForVariant(def, variantId);
+                target.SetAnimation(0, defaults.Animation, defaults.Loop);
             }
         }
 
@@ -748,10 +741,7 @@ namespace SpriteEvo
                 if (trackZeroPresent && !trackZeroRestored)
                 {
                     SkeletonDefaults defaults = SkeletonDefaults.ForVariant(def, activeVariantId);
-                    if (!string.IsNullOrEmpty(defaults.Animation) && animator.HasAnimation(defaults.Animation))
-                    {
-                        animator.SetAnimation(0, defaults.Animation, defaults.Loop);
-                    }
+                    animator.SetAnimation(0, defaults.Animation, defaults.Loop);
                 }
 
                 savedTracks = null;
@@ -784,7 +774,6 @@ namespace SpriteEvo
                 int trackIndex = activeTracks[index];
                 if (trackIndex < 0) continue;
 
-                readBuffer.Clear();
                 animator.ReadTrack(trackIndex, readBuffer);
                 if (readBuffer.Count == 0) continue;
 
@@ -811,14 +800,9 @@ namespace SpriteEvo
             RemoveSavedOverlaySkin(layerKey);
             SavedOverlaySkin next = new() { key = layerKey, skin = skinName, order = order };
             int insertIndex = 0;
-            while (insertIndex < activeOverlaySkins.Count)
+            while (insertIndex < activeOverlaySkins.Count &&
+                SkeletonAppearanceState.CompareOverlayLayerOrder(activeOverlaySkins[insertIndex].order, activeOverlaySkins[insertIndex].key, order, layerKey) <= 0)
             {
-                SavedOverlaySkin current = activeOverlaySkins[insertIndex];
-                int orderDiff = current.order.CompareTo(order);
-                if (orderDiff > 0 || (orderDiff == 0 && string.CompareOrdinal(current.key, layerKey) > 0))
-                {
-                    break;
-                }
                 insertIndex++;
             }
             activeOverlaySkins.Insert(insertIndex, next);

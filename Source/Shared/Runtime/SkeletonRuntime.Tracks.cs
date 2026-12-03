@@ -263,21 +263,26 @@ internal partial class SkeletonRuntime
                 SavedTrackEntry saved = entries[i];
                 if (!IsValidEntry(saved)) continue;
                 // 仅在存在真实动画定义或显式空动画时恢复；缺失的混合/排队条目按项跳过，避免单条改名连坐整轨。
-                if (saved.animation != null && skeleton.Data.FindAnimation(saved.animation) == null) continue;
+                Animation animation = null;
+                if (saved.animation != null)
+                {
+                    animation = skeleton.Data.FindAnimation(saved.animation);
+                    if (animation == null) continue;
+                }
 
                 SpineTrackEntry entry;
                 if (saved.part == TrackPart.Queued)
                 {
                     // 队列中保存的是已经折算好的开始时间；先传入正延时，再还原绝对值，不重复扣混合时长。
-                    entry = saved.animation == null
+                    entry = animation == null
                         ? state.AddEmptyAnimation(track, saved.mixDuration, 1f)
-                        : state.AddAnimation(track, saved.animation, saved.loop, 1f);
+                        : state.AddAnimation(track, animation, saved.loop, 1f);
                 }
                 else
                 {
-                    entry = saved.animation == null
+                    entry = animation == null
                         ? state.SetEmptyAnimation(track, saved.mixDuration)
-                        : state.SetAnimation(track, saved.animation, saved.loop);
+                        : state.SetAnimation(track, animation, saved.loop);
                 }
                 entry.TrackTime = saved.trackTime;
                 entry.Delay = saved.delay;

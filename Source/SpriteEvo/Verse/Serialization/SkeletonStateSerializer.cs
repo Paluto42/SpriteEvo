@@ -66,7 +66,7 @@ namespace SpriteEvo.Serialization
             bool flipX = context.CurrentFlipX;
             Color color = context.CurrentColor;
             List<TrackState> tracks = context.GetPersistableTracks(in defaults);
-            bool hasTrackZeroCurrent = TryGetTrackZeroCurrent(tracks, out _);
+            bool hasTrackZeroCurrent = SkeletonCompState.TryFindSavedCurrentEntry(tracks, 0, out _);
 
             Scribe_Values.Look(ref variant, "variant", defaults.InitialVariantId, false);
             Scribe_Values.Look(ref skin, "skin", defaults.Skin, false);
@@ -173,7 +173,7 @@ namespace SpriteEvo.Serialization
             Scribe_Collections.Look(ref state.activeSlotColors, "slotColors", LookMode.Value, LookMode.Value);
 
             Scribe_Collections.Look(ref state.savedTracks, "tracks", LookMode.Deep);
-            if (TryGetTrackZeroCurrent(state.savedTracks, out TrackEntry trackZeroCurrent))
+            if (state.TryFindSavedCurrentEntry(0, out TrackEntry trackZeroCurrent))
             {
                 state.loadedAnimationExplicit = true;
                 state.activeAnimation = trackZeroCurrent.animation;
@@ -188,30 +188,6 @@ namespace SpriteEvo.Serialization
         static bool HasChildNode(string label)
         {
             return Scribe.loader.curXmlParent != null && Scribe.loader.curXmlParent[label] != null;
-        }
-
-        static bool TryGetTrackZeroCurrent(List<TrackState> tracks, out TrackEntry current)
-        {
-            current = null;
-            if (tracks == null) return false;
-
-            for (int index = 0; index < tracks.Count; index++)
-            {
-                TrackState track = tracks[index];
-                if (track == null || track.track != 0 || track.entries == null) continue;
-
-                for (int entryIndex = 0; entryIndex < track.entries.Count; entryIndex++)
-                {
-                    TrackEntry entry = track.entries[entryIndex];
-                    if (entry != null && entry.part == TrackPart.Current)
-                    {
-                        current = entry;
-                        return true;
-                    }
-                }
-            }
-
-            return false;
         }
 
         public static void ExposeMapEffectNode(ref SkeletonRenderEffect effect)

@@ -55,7 +55,7 @@ namespace SpriteEvo.Behaviors
             activeInsert = null;
             active = false;
 
-            if (ctx == null || string.IsNullOrEmpty(baseAnimation) || !ctx.Controller.HasAnimation(baseAnimation))
+            if (ctx == null || !ctx.Controller.HasAnimation(baseAnimation))
             {
                 string defName = ctx != null && ctx.Def != null ? ctx.Def.defName : "<unknown>";
                 int hash = ctx != null && ctx.Def != null ? ctx.Def.shortHash : 0;
@@ -131,10 +131,7 @@ namespace SpriteEvo.Behaviors
                 for (int offset = 0; offset < count; offset++)
                 {
                     string candidate = animations[(start + offset) % count];
-                    if (!string.IsNullOrEmpty(candidate) && ctx.Controller.HasAnimation(candidate))
-                    {
-                        return candidate;
-                    }
+                    if (ctx.Controller.HasAnimation(candidate)) return candidate;
                 }
                 return null;
             }
@@ -144,10 +141,7 @@ namespace SpriteEvo.Behaviors
                 int index = nextInsertIndex % count;
                 nextInsertIndex = (index + 1) % count;
                 string candidate = animations[index];
-                if (!string.IsNullOrEmpty(candidate) && ctx.Controller.HasAnimation(candidate))
-                {
-                    return candidate;
-                }
+                if (ctx.Controller.HasAnimation(candidate)) return candidate;
             }
             return null;
         }

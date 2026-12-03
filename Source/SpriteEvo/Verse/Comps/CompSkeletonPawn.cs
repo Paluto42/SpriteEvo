@@ -164,6 +164,8 @@ namespace SpriteEvo
                 baseLayer = pawnRender.baseLayer,
                 drawSize = drawScaleOverride ?? def.ResolveDrawSize(variantId),
                 drawOffset = drawOffsetOverride ?? def.ResolveDrawOffset(variantId),
+                portraitOffset = pawnRender.portraitOffset,
+                portraitFlipX = pawnRender.portraitFlipX,
                 facingDraw = def.ResolveFacingDraw(variantId),
                 flipMode = def.ResolveFlipMode(variantId),
                 ignoreBodyRotation = render.ignoreBodyRotation,
@@ -474,23 +476,7 @@ namespace SpriteEvo
                 SyncWorldMotion(targetModel.Animator, def, variantId, pawn, state.lastHorizontalWest);
             }
 
-            PostSkeletonSetup(targetModel.Animator, def, variantId, restoredFromSave);
-            if (IsStaleCommit(expectedCommitSerial, targetModel)) return;
-
-            targetModel.Animator.AnimationCompleted += Notify_AnimationCompleted;
-            targetModel.Animator.AnimationEvent += Notify_AnimationEvent;
-            targetModel.Animator.AnimationEventData += Notify_AnimationEventData;
-            BehaviorRunner candidateRunner = BehaviorRunner.TryCreate(
-                new BehaviorContext(this, def, variantId, SkeletonHostKind.MapPawn, pawn, pawn, Channel, restoredFromSave, initialFacing),
-                def.behaviors);
-            if (IsStaleCommit(expectedCommitSerial, targetModel)) return;
-
-            behaviorRunner = candidateRunner;
-            candidateRunner?.Attach();
-            if (!IsStaleCommit(expectedCommitSerial, targetModel))
-            {
-                targetModel.ActivateHandle();
-            }
+            FinalizeCreatedRecord(targetModel, def, variantId, expectedCommitSerial, restoredFromSave, SkeletonHostKind.MapPawn, pawn, initialFacing);
         }
 
         void RequestGraphicsRefresh(Pawn pawn)

@@ -141,11 +141,6 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
 
     public void UploadPendingTextures()
     {
-        if (!UnityData.IsInMainThread)
-        {
-            throw new InvalidOperationException("Spine atlas textures must be uploaded on the main thread.");
-        }
-
         if (pendingUploads.Count == 0) return;
 
         DeepProfiler.Start("SpriteEvo.AtlasUpload");

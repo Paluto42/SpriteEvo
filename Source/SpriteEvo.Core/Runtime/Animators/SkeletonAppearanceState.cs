@@ -230,10 +230,7 @@ namespace SpriteEvo.Runtime
             if (destination == null) return;
 
             destination.Clear();
-            for (int index = 0; index < source.Count; index++)
-            {
-                destination.Add(source[index]);
-            }
+            destination.AddRange(source);
         }
 
         static int FindOverlayLayerIndex(List<OverlaySkinLayer> layers, string layerKey)
@@ -247,10 +244,15 @@ namespace SpriteEvo.Runtime
             return -1;
         }
 
+        public static int CompareOverlayLayerOrder(int leftOrder, string leftKey, int rightOrder, string rightKey)
+        {
+            int orderDiff = leftOrder.CompareTo(rightOrder);
+            return orderDiff != 0 ? orderDiff : string.CompareOrdinal(leftKey, rightKey);
+        }
+
         static int CompareOverlayLayer(in OverlaySkinLayer left, in OverlaySkinLayer right)
         {
-            int orderDiff = left.Order.CompareTo(right.Order);
-            return orderDiff != 0 ? orderDiff : string.CompareOrdinal(left.Key, right.Key);
+            return CompareOverlayLayerOrder(left.Order, left.Key, right.Order, right.Key);
         }
     }
 }

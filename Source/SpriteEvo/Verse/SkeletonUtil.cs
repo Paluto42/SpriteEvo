@@ -299,7 +299,7 @@ namespace SpriteEvo
             if (!UnityData.IsInMainThread || thing == null || string.IsNullOrWhiteSpace(channel)) return false;
 
             string normalized = channel.Trim();
-            CompSkeletonBase comp = GetSkeletonCompBase(thing, normalized);
+            CompSkeletonBase comp = thing is ThingWithComps withComps ? SkeletonSaveContainer.FindOwner(withComps, normalized) : null;
             if (comp != null && comp.ActiveSkeletonDef != null) return true;
 
             return thing is Pawn pawn && EvoRuntime.Hosts.TryGetPawnController(pawn, normalized, out _);
@@ -361,7 +361,7 @@ namespace SpriteEvo
             if (!UnityData.IsInMainThread || thing == null || string.IsNullOrWhiteSpace(channel)) return false;
 
             string normalized = channel.Trim();
-            CompSkeletonBase comp = GetSkeletonCompBase(thing, normalized);
+            CompSkeletonBase comp = thing is ThingWithComps withComps ? SkeletonSaveContainer.FindOwner(withComps, normalized) : null;
             if (comp != null && comp.TryGetController(out controller)) return true;
 
             return thing is Pawn pawn && EvoRuntime.Hosts.TryGetPawnController(pawn, normalized, out controller);
@@ -380,7 +380,7 @@ namespace SpriteEvo
             if (!UnityData.IsInMainThread || thing == null || string.IsNullOrWhiteSpace(channel)) return false;
 
             string normalized = channel.Trim();
-            CompSkeletonBase comp = GetSkeletonCompBase(thing, normalized);
+            CompSkeletonBase comp = thing is ThingWithComps withComps ? SkeletonSaveContainer.FindOwner(withComps, normalized) : null;
             if (comp != null && comp.TryEnsureController(out controller)) return true;
 
             return thing is Pawn pawn && EvoRuntime.Hosts.TryGetPawnController(pawn, normalized, out controller);

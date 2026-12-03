@@ -40,10 +40,7 @@ internal partial class SkeletonRuntime
         results.Clear();
         if (disposed) return;
 
-        for (int index = 0; index < derivedOverlaySkins.Count; index++)
-        {
-            results.Add(derivedOverlaySkins[index]);
-        }
+        results.AddRange(derivedOverlaySkins);
     }
 
     public void GetAnimations(List<SkeletonAnimationInfo> results)

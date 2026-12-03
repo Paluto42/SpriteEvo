@@ -131,6 +131,7 @@ namespace SpriteEvo.Runtime
 
         event Action<SkeletonEventData> AnimationEventData;
 
+        // 动画查询与播放接口对空名称或不存在的动画均直接返回 false，调用方无需预先判空。
         bool SetAnimation(string animationName, bool loop);
 
         bool SetAnimation(int track, string animationName, bool loop);

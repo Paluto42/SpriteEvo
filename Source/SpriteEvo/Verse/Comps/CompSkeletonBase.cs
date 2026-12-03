@@ -269,11 +269,17 @@ namespace SpriteEvo
 
         public bool GetEffectiveFlipX(Rot4 facing)
         {
+            return GetEffectiveFlipX(facing, true);
+        }
+
+        internal bool GetEffectiveFlipX(Rot4 facing, bool useHorizontalMemory)
+        {
             SpineSkeletonDef def = ActiveSkeletonDef;
             HorizontalFlipMode mode = def != null
                 ? def.ResolveFlipMode(state.activeVariantId)
                 : HorizontalFlipMode.None;
-            return SkeletonHostUtil.GetEffectiveFlipX(mode, facing, state.activeFlipX, state.lastHorizontalWest);
+            bool lastWest = useHorizontalMemory && state.lastHorizontalWest;
+            return SkeletonHostUtil.GetEffectiveFlipX(mode, facing, state.activeFlipX, lastWest);
         }
 
         // 纯查询：仅返回已存活的控制器实例，不触发懒创建或磁盘解码。
@@ -985,6 +991,35 @@ namespace SpriteEvo
             finally
             {
                 detachDepth--;
+            }
+        }
+
+        private protected void FinalizeCreatedRecord(
+            SkeletonHostRecord targetModel,
+            SpineSkeletonDef def,
+            string variantId,
+            int expectedCommitSerial,
+            bool restoredFromSave,
+            SkeletonHostKind hostKind,
+            Pawn pawn,
+            Rot4 initialFacing)
+        {
+            PostSkeletonSetup(targetModel.Animator, def, variantId, restoredFromSave);
+            if (IsStaleCommit(expectedCommitSerial, targetModel)) return;
+
+            targetModel.Animator.AnimationCompleted += Notify_AnimationCompleted;
+            targetModel.Animator.AnimationEvent += Notify_AnimationEvent;
+            targetModel.Animator.AnimationEventData += Notify_AnimationEventData;
+            BehaviorRunner candidateRunner = BehaviorRunner.TryCreate(
+                new BehaviorContext(this, def, variantId, hostKind, pawn, parent, Channel, restoredFromSave, initialFacing),
+                def.behaviors);
+            if (IsStaleCommit(expectedCommitSerial, targetModel)) return;
+
+            behaviorRunner = candidateRunner;
+            candidateRunner?.Attach();
+            if (!IsStaleCommit(expectedCommitSerial, targetModel))
+            {
+                targetModel.ActivateHandle();
             }
         }
 

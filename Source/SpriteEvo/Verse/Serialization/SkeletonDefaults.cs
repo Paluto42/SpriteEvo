@@ -30,9 +30,9 @@ namespace SpriteEvo.Serialization
         {
         }
 
-        SkeletonDefaults(SpineSkeletonDef def, string initialVariantId, string activeVariantId)
+        SkeletonDefaults(SkeletonDefBase def, string initialVariantId, string activeVariantId)
         {
-            ActiveDef = def;
+            ActiveDef = def as SpineSkeletonDef;
             InitialVariantId = initialVariantId;
 
             SkeletonProperties props = def?.properties;
@@ -44,7 +44,7 @@ namespace SpriteEvo.Serialization
             TimeScale = variant?.timeScale ?? props?.timeScale ?? 1f;
         }
 
-        internal static SkeletonDefaults ForVariant(SpineSkeletonDef def, string variantId)
+        internal static SkeletonDefaults ForVariant(SkeletonDefBase def, string variantId)
         {
             return new SkeletonDefaults(def, (string)null, variantId);
         }
