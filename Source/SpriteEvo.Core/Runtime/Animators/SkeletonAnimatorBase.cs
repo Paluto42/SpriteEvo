@@ -353,6 +353,10 @@ namespace SpriteEvo.Runtime
 
         public abstract bool SetTrackTimeScale(int track, float timeScale);
 
+        public abstract bool SetTrackTime(int track, float trackTime);
+
+        public abstract bool TryGetTrackTime(int track, out float trackTime);
+
         public abstract bool SetTrackAlpha(int track, float alpha);
 
         public abstract bool ClearTrack(int track);
@@ -376,6 +380,10 @@ namespace SpriteEvo.Runtime
         {
             return TryGetBoneLocalTransform(boneName, out transform);
         }
+
+        public abstract void SetPoseModifier(Action<ISkeletonPoseContext> modifier);
+
+        public abstract void InvalidatePose();
 
         public virtual bool TriggerAction(string actionId)
         {

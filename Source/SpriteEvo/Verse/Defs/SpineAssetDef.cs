@@ -18,9 +18,10 @@ namespace SpriteEvo
         public SpineRuntimeVersion runtimeVersion = SpineRuntimeVersion.Spine42;
 
         public string assetFolder;
-        public string atlasFile;
-        public string skeletonFile;
-        public bool? binarySkeleton;    // 留空时按 skeletonFile 后缀自动推断（.skel/.skel.bytes 为 true，.json/.json.txt 为 false）。
+        public string filePrefix;       // 可选：一目录多套资产时按剥离已知复合后缀后的完整文件主名精确匹配骨架与图集；留空时自动发现目录内唯一资产。
+        public string atlasFile;        // 可选：留空时按 filePrefix、skeletonFile 完整主名或目录内唯一图集自动解析。
+        public string skeletonFile;     // 可选：留空时按 filePrefix、atlasFile 完整主名或目录内唯一骨架自动解析。
+        public bool? binarySkeleton;    // 留空时按解析后的 skeletonFile 后缀自动推断（.skel/.skel.bytes 为 true，.json/.json.txt 为 false）。
 
         public bool straightAlphaInput; // 默认 false 按预乘 Alpha（PMA）读取，直通 Alpha 图集设 true。
         public float scale = 0.01f;
@@ -29,11 +30,30 @@ namespace SpriteEvo
 
         [Unsaved] SkeletonAssetSource cachedSource;
 
+        readonly struct FileCandidate
+        {
+            internal readonly string FileName;
+            internal readonly string Stem;
+
+            internal FileCandidate(string fileName, string stem)
+            {
+                FileName = fileName;
+                Stem = stem;
+            }
+        }
+
         public bool ResolveBinarySkeleton()
         {
             if (binarySkeleton.HasValue) return binarySkeleton.Value;
+            if (cachedSource != null) return cachedSource.BinarySkeleton;
 
-            return TryInferBinarySkeleton(skeletonFile, out bool inferred) && inferred;
+            string effectiveSkeleton = skeletonFile;
+            if (string.IsNullOrWhiteSpace(effectiveSkeleton))
+            {
+                ResolveAssetLocation(out _, out effectiveSkeleton, out _, out _);
+            }
+
+            return TryInferBinarySkeleton(effectiveSkeleton, out bool inferred) && inferred;
         }
 
         public SkeletonAssetSource ToSource()
@@ -54,15 +74,16 @@ namespace SpriteEvo
                 }
             }
 
-            string rootDir = ResolveAssetRootDir();
+            ResolveAssetLocation(out string rootDir, out string resolvedSkeleton, out string resolvedAtlas, out _);
+            bool resolvedBinary = binarySkeleton ?? (TryInferBinarySkeleton(resolvedSkeleton, out bool inferred) && inferred);
             SkeletonAssetSource source = new(
                 defName,
                 runtimeVersion,
                 rootDir,
                 assetFolder,
-                atlasFile,
-                skeletonFile,
-                ResolveBinarySkeleton(),
+                resolvedAtlas,
+                resolvedSkeleton,
+                resolvedBinary,
                 straightAlphaInput,
                 scale,
                 defaultMix,
@@ -75,21 +96,41 @@ namespace SpriteEvo
             return source;
         }
 
-        // 按 RimWorld LoadFolders 降序执行与后端一致的两段路径解析（先 assetFolder，再在其内定位骨架与图集），未命中时回退 Mod 根目录。
-        string ResolveAssetRootDir()
+        // 按 RimWorld LoadFolders 降序定位资产根目录，并在 skeletonFile / atlasFile 留空时自动扫描或按前缀匹配。
+        void ResolveAssetLocation(out string rootDir, out string resolvedSkeletonFile, out string resolvedAtlasFile, out string resolveError)
         {
-            if (modContentPack == null) return null;
+            resolvedSkeletonFile = skeletonFile;
+            resolvedAtlasFile = atlasFile;
+            resolveError = null;
+
+            if (modContentPack == null)
+            {
+                rootDir = null;
+                return;
+            }
+
+            rootDir = modContentPack.RootDir;
+            if (string.IsNullOrWhiteSpace(assetFolder)) return;
+
+            string trimmedPrefix = string.IsNullOrWhiteSpace(filePrefix) ? null : filePrefix.Trim();
+            if (trimmedPrefix != null && (trimmedPrefix.Contains('/') || trimmedPrefix.Contains('\\') || trimmedPrefix.Contains("..")))
+            {
+                resolveError = $"{defName}: filePrefix '{filePrefix}' cannot contain path separators or '..'.";
+                return;
+            }
 
             List<string> loadFolders = modContentPack.foldersToLoadDescendingOrder;
-            if (loadFolders != null && loadFolders.Count > 0 &&
-                !string.IsNullOrWhiteSpace(assetFolder) &&
-                !string.IsNullOrWhiteSpace(skeletonFile))
+            bool hasLoadFolders = loadFolders != null && loadFolders.Count > 0;
+            int folderCount = hasLoadFolders ? loadFolders.Count : 1;
+
+            bool hasExplicitSkeleton = !string.IsNullOrWhiteSpace(skeletonFile);
+            bool hasExplicitAtlas = !string.IsNullOrWhiteSpace(atlasFile);
+            if (hasExplicitSkeleton && hasExplicitAtlas)
             {
-                bool checkAtlas = !string.IsNullOrWhiteSpace(atlasFile);
                 string skeletonOnlyMatch = null;
-                for (int index = 0; index < loadFolders.Count; index++)
+                for (int index = 0; index < folderCount; index++)
                 {
-                    string folder = loadFolders[index];
+                    string folder = hasLoadFolders ? loadFolders[index] : modContentPack.RootDir;
                     if (string.IsNullOrWhiteSpace(folder)) continue;
                     if (!AssetPathResolver.TryResolve(folder, assetFolder, out string resolvedAssetDir, out _)) continue;
                     if (!AssetPathResolver.TryResolve(resolvedAssetDir, skeletonFile, out string resolvedSkeleton, out _) ||
@@ -98,19 +139,225 @@ namespace SpriteEvo
                         continue;
                     }
 
-                    if (!checkAtlas ||
-                        (AssetPathResolver.TryResolve(resolvedAssetDir, atlasFile, out string resolvedAtlas, out _) && File.Exists(resolvedAtlas)))
+                    if (AssetPathResolver.TryResolve(resolvedAssetDir, atlasFile, out string resolvedAtlas, out _) &&
+                        File.Exists(resolvedAtlas))
                     {
-                        return folder;
+                        rootDir = folder;
+                        return;
                     }
 
                     skeletonOnlyMatch ??= folder;
                 }
 
-                if (skeletonOnlyMatch != null) return skeletonOnlyMatch;
+                if (skeletonOnlyMatch != null) rootDir = skeletonOnlyMatch;
+                return;
             }
 
-            return modContentPack.RootDir;
+            string firstCandidateError = null;
+            string firstExistingFolder = null;
+            for (int index = 0; index < folderCount; index++)
+            {
+                string folder = hasLoadFolders ? loadFolders[index] : modContentPack.RootDir;
+                if (string.IsNullOrWhiteSpace(folder)) continue;
+                if (!AssetPathResolver.TryResolve(folder, assetFolder, out string resolvedAssetDir, out _)) continue;
+                if (!Directory.Exists(resolvedAssetDir)) continue;
+
+                firstExistingFolder ??= folder;
+                if (TryDiscoverInDirectory(resolvedAssetDir, trimmedPrefix, hasExplicitSkeleton, hasExplicitAtlas,
+                    out string foundSkeleton, out string foundAtlas, out string dirError, out bool hasAnyCandidate))
+                {
+                    rootDir = folder;
+                    resolvedSkeletonFile = foundSkeleton;
+                    resolvedAtlasFile = foundAtlas;
+                    return;
+                }
+
+                if (hasAnyCandidate && firstCandidateError == null && !string.IsNullOrEmpty(dirError))
+                {
+                    firstCandidateError = dirError;
+                }
+            }
+
+            if (firstExistingFolder != null) rootDir = firstExistingFolder;
+            resolveError = firstCandidateError
+                ?? $"{defName}: could not auto-discover Spine skeleton/atlas files in assetFolder '{assetFolder}'.";
+        }
+
+        bool TryDiscoverInDirectory(
+            string resolvedAssetDir,
+            string prefix,
+            bool hasExplicitSkeleton,
+            bool hasExplicitAtlas,
+            out string foundSkeleton,
+            out string foundAtlas,
+            out string error,
+            out bool hasAnyCandidate)
+        {
+            foundSkeleton = skeletonFile;
+            foundAtlas = atlasFile;
+            error = null;
+            hasAnyCandidate = false;
+
+            if (hasExplicitSkeleton)
+            {
+                if (!AssetPathResolver.TryResolve(resolvedAssetDir, skeletonFile, out string skelFullPath, out string skelPathError))
+                {
+                    error = $"{defName}: skeletonFile '{skeletonFile}' must stay inside assetFolder '{assetFolder}': {skelPathError}";
+                    hasAnyCandidate = true;
+                    return false;
+                }
+                if (!File.Exists(skelFullPath)) return false;
+
+                hasAnyCandidate = true;
+                string searchDir = Path.GetDirectoryName(skelFullPath) ?? resolvedAssetDir;
+                string targetStem = prefix ?? (TryStripSkeletonSuffix(Path.GetFileName(skelFullPath), out string skelStem, out _) ? skelStem : Path.GetFileNameWithoutExtension(skelFullPath));
+                List<FileCandidate> atlases = CollectAtlasCandidates(searchDir);
+                if (!TrySelectSingleByStemOrUnique(atlases, targetStem, prefix != null, "atlas", out FileCandidate selectedAtlas, out error))
+                {
+                    return false;
+                }
+
+                foundAtlas = MakeRelativePath(resolvedAssetDir, Path.Combine(searchDir, selectedAtlas.FileName));
+                return true;
+            }
+
+            if (hasExplicitAtlas)
+            {
+                if (!AssetPathResolver.TryResolve(resolvedAssetDir, atlasFile, out string atlasFullPath, out string atlasPathError))
+                {
+                    error = $"{defName}: atlasFile '{atlasFile}' must stay inside assetFolder '{assetFolder}': {atlasPathError}";
+                    hasAnyCandidate = true;
+                    return false;
+                }
+                if (!File.Exists(atlasFullPath)) return false;
+
+                hasAnyCandidate = true;
+                string searchDir = Path.GetDirectoryName(atlasFullPath) ?? resolvedAssetDir;
+                string targetStem = prefix ?? (TryStripAtlasSuffix(Path.GetFileName(atlasFullPath), out string atlasStem) ? atlasStem : Path.GetFileNameWithoutExtension(atlasFullPath));
+                List<FileCandidate> skeletons = CollectSkeletonCandidates(searchDir);
+                if (!TrySelectSingleByStemOrUnique(skeletons, targetStem, prefix != null, "skeleton", out FileCandidate selectedSkeleton, out error))
+                {
+                    return false;
+                }
+
+                foundSkeleton = MakeRelativePath(resolvedAssetDir, Path.Combine(searchDir, selectedSkeleton.FileName));
+                return true;
+            }
+
+            List<FileCandidate> allSkeletons = CollectSkeletonCandidates(resolvedAssetDir);
+            List<FileCandidate> allAtlases = CollectAtlasCandidates(resolvedAssetDir);
+            if (allSkeletons.Count == 0 && allAtlases.Count == 0) return false;
+
+            hasAnyCandidate = true;
+            if (prefix != null)
+            {
+                if (!TrySelectSingleByStemOrUnique(allSkeletons, prefix, true, "skeleton", out FileCandidate prefixedSkeleton, out error)) return false;
+                if (!TrySelectSingleByStemOrUnique(allAtlases, prefix, true, "atlas", out FileCandidate prefixedAtlas, out error)) return false;
+
+                foundSkeleton = prefixedSkeleton.FileName;
+                foundAtlas = prefixedAtlas.FileName;
+                return true;
+            }
+
+            // 优先按同名前缀成对匹配，避免目录内存在无关 .json 文件时干扰识别。
+            List<string> pairedStems = [];
+            for (int index = 0; index < allSkeletons.Count; index++)
+            {
+                string stem = allSkeletons[index].Stem;
+                if (ContainsIgnoreCase(pairedStems, stem)) continue;
+                if (HasStemMatch(allAtlases, stem)) pairedStems.Add(stem);
+            }
+
+            if (pairedStems.Count == 1)
+            {
+                string stem = pairedStems[0];
+                if (!TrySelectSingleByStemOrUnique(allSkeletons, stem, true, "skeleton", out FileCandidate pairedSkeleton, out error)) return false;
+                if (!TrySelectSingleByStemOrUnique(allAtlases, stem, true, "atlas", out FileCandidate pairedAtlas, out error)) return false;
+
+                foundSkeleton = pairedSkeleton.FileName;
+                foundAtlas = pairedAtlas.FileName;
+                return true;
+            }
+
+            if (pairedStems.Count > 1)
+            {
+                error = $"{defName}: multiple Spine asset pairs found in '{assetFolder}' ({string.Join(", ", pairedStems)}); specify <filePrefix> or <skeletonFile>/<atlasFile>.";
+                return false;
+            }
+
+            if (allSkeletons.Count == 1 && allAtlases.Count == 1)
+            {
+                foundSkeleton = allSkeletons[0].FileName;
+                foundAtlas = allAtlases[0].FileName;
+                return true;
+            }
+
+            if (allSkeletons.Count == 0)
+            {
+                error = $"{defName}: no skeleton file (.skel/.skel.bytes/.json/.json.txt) found in '{assetFolder}'.";
+            }
+            else if (allAtlases.Count == 0)
+            {
+                error = $"{defName}: no atlas file (.atlas/.atlas.txt) found in '{assetFolder}'.";
+            }
+            else
+            {
+                error = $"{defName}: ambiguous Spine files in '{assetFolder}' (skeletons: {JoinFileNames(allSkeletons)}; atlases: {JoinFileNames(allAtlases)}); specify <filePrefix> or <skeletonFile>/<atlasFile>.";
+            }
+            return false;
+        }
+
+        bool TrySelectSingleByStemOrUnique(
+            List<FileCandidate> candidates,
+            string targetStem,
+            bool requireStemMatch,
+            string kindLabel,
+            out FileCandidate selected,
+            out string error)
+        {
+            selected = default;
+            error = null;
+
+            List<FileCandidate> stemMatches = null;
+            if (!string.IsNullOrEmpty(targetStem))
+            {
+                for (int index = 0; index < candidates.Count; index++)
+                {
+                    if (!candidates[index].Stem.Equals(targetStem, StringComparison.OrdinalIgnoreCase)) continue;
+                    stemMatches ??= [];
+                    stemMatches.Add(candidates[index]);
+                }
+            }
+
+            if (stemMatches != null)
+            {
+                if (stemMatches.Count == 1)
+                {
+                    selected = stemMatches[0];
+                    return true;
+                }
+
+                error = $"{defName}: multiple {kindLabel} files match prefix '{targetStem}' in '{assetFolder}' ({JoinFileNames(stemMatches)}); specify <{kindLabel}File> explicitly.";
+                return false;
+            }
+
+            if (!requireStemMatch && candidates.Count == 1)
+            {
+                selected = candidates[0];
+                return true;
+            }
+
+            if (candidates.Count == 0)
+            {
+                error = $"{defName}: no {kindLabel} file found in '{assetFolder}'{(requireStemMatch ? $" for prefix '{targetStem}'" : string.Empty)}.";
+            }
+            else
+            {
+                error = requireStemMatch
+                    ? $"{defName}: no {kindLabel} file matches prefix '{targetStem}' in '{assetFolder}' (found: {JoinFileNames(candidates)})."
+                    : $"{defName}: multiple {kindLabel} files found in '{assetFolder}' ({JoinFileNames(candidates)}); specify <{kindLabel}File> or <filePrefix>.";
+            }
+            return false;
         }
 
         public override IEnumerable<string> ConfigErrors()
@@ -130,21 +377,28 @@ namespace SpriteEvo
                 yield return $"{defName}: assetFolder cannot be null or empty.";
             }
 
-            if (string.IsNullOrEmpty(atlasFile))
+            ResolveAssetLocation(out string configRoot, out string resolvedSkeleton, out string resolvedAtlas, out string resolveError);
+            if (!string.IsNullOrEmpty(resolveError))
             {
-                yield return $"{defName}: atlasFile cannot be null or empty.";
+                yield return resolveError;
+            }
+            else
+            {
+                if (string.IsNullOrEmpty(resolvedAtlas))
+                {
+                    yield return $"{defName}: atlasFile could not be resolved; specify <atlasFile> or place a single .atlas/.atlas.txt in assetFolder.";
+                }
+
+                if (string.IsNullOrEmpty(resolvedSkeleton))
+                {
+                    yield return $"{defName}: skeletonFile could not be resolved; specify <skeletonFile> or place a single .skel/.skel.bytes/.json in assetFolder.";
+                }
+                else if (!binarySkeleton.HasValue && !TryInferBinarySkeleton(resolvedSkeleton, out _))
+                {
+                    yield return $"{defName}: cannot infer binarySkeleton from '{resolvedSkeleton}'; specify <binarySkeleton>true</binarySkeleton> or <binarySkeleton>false</binarySkeleton> explicitly.";
+                }
             }
 
-            if (string.IsNullOrEmpty(skeletonFile))
-            {
-                yield return $"{defName}: skeletonFile cannot be null or empty.";
-            }
-            else if (!binarySkeleton.HasValue && !TryInferBinarySkeleton(skeletonFile, out _))
-            {
-                yield return $"{defName}: cannot infer binarySkeleton from '{skeletonFile}'; specify <binarySkeleton>true</binarySkeleton> or <binarySkeleton>false</binarySkeleton> explicitly.";
-            }
-
-            string configRoot = ResolveAssetRootDir();
             if (!string.IsNullOrEmpty(configRoot) && !string.IsNullOrEmpty(assetFolder))
             {
                 if (!AssetPathResolver.TryResolve(configRoot, assetFolder, out string resolvedAssetDir, out string folderError))
@@ -153,15 +407,15 @@ namespace SpriteEvo
                 }
                 else
                 {
-                    if (!string.IsNullOrEmpty(skeletonFile) &&
-                        !AssetPathResolver.TryResolve(resolvedAssetDir, skeletonFile, out _, out string skelError))
+                    if (!string.IsNullOrEmpty(resolvedSkeleton) &&
+                        !AssetPathResolver.TryResolve(resolvedAssetDir, resolvedSkeleton, out _, out string skelError))
                     {
-                        yield return $"{defName}: skeletonFile '{skeletonFile}' must stay inside assetFolder '{assetFolder}': {skelError}";
+                        yield return $"{defName}: skeletonFile '{resolvedSkeleton}' must stay inside assetFolder '{assetFolder}': {skelError}";
                     }
-                    if (!string.IsNullOrEmpty(atlasFile) &&
-                        !AssetPathResolver.TryResolve(resolvedAssetDir, atlasFile, out _, out string atlasError))
+                    if (!string.IsNullOrEmpty(resolvedAtlas) &&
+                        !AssetPathResolver.TryResolve(resolvedAssetDir, resolvedAtlas, out _, out string atlasError))
                     {
-                        yield return $"{defName}: atlasFile '{atlasFile}' must stay inside assetFolder '{assetFolder}': {atlasError}";
+                        yield return $"{defName}: atlasFile '{resolvedAtlas}' must stay inside assetFolder '{assetFolder}': {atlasError}";
                     }
                 }
             }
@@ -198,30 +452,121 @@ namespace SpriteEvo
             }
         }
 
-        static bool TryInferBinarySkeleton(string fileName, out bool isBinary)
+        static List<FileCandidate> CollectSkeletonCandidates(string directory)
+        {
+            List<FileCandidate> result = [];
+            string[] files = Directory.GetFiles(directory);
+            for (int index = 0; index < files.Length; index++)
+            {
+                string fileName = Path.GetFileName(files[index]);
+                if (TryStripSkeletonSuffix(fileName, out string stem, out _))
+                {
+                    result.Add(new FileCandidate(fileName, stem));
+                }
+            }
+            return result;
+        }
+
+        static List<FileCandidate> CollectAtlasCandidates(string directory)
+        {
+            List<FileCandidate> result = [];
+            string[] files = Directory.GetFiles(directory);
+            for (int index = 0; index < files.Length; index++)
+            {
+                string fileName = Path.GetFileName(files[index]);
+                if (TryStripAtlasSuffix(fileName, out string stem))
+                {
+                    result.Add(new FileCandidate(fileName, stem));
+                }
+            }
+            return result;
+        }
+
+        static bool TryStripSkeletonSuffix(string fileName, out string stem, out bool isBinary)
         {
             if (string.IsNullOrEmpty(fileName))
             {
+                stem = null;
                 isBinary = false;
                 return false;
             }
 
-            if (fileName.EndsWith(".skel", StringComparison.OrdinalIgnoreCase) ||
-                fileName.EndsWith(".skel.bytes", StringComparison.OrdinalIgnoreCase))
+            if (TryStripSuffix(fileName, ".skel.bytes", out stem) || TryStripSuffix(fileName, ".skel", out stem))
             {
                 isBinary = true;
                 return true;
             }
 
-            if (fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
-                fileName.EndsWith(".json.txt", StringComparison.OrdinalIgnoreCase))
+            if (TryStripSuffix(fileName, ".json.txt", out stem) || TryStripSuffix(fileName, ".json", out stem))
             {
                 isBinary = false;
                 return true;
             }
 
+            stem = null;
             isBinary = false;
             return false;
+        }
+
+        static bool TryStripAtlasSuffix(string fileName, out string stem)
+        {
+            if (string.IsNullOrEmpty(fileName))
+            {
+                stem = null;
+                return false;
+            }
+
+            return TryStripSuffix(fileName, ".atlas.txt", out stem) || TryStripSuffix(fileName, ".atlas", out stem);
+        }
+
+        static bool TryStripSuffix(string value, string suffix, out string stem)
+        {
+            if (value.Length > suffix.Length && value.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            {
+                stem = value.Substring(0, value.Length - suffix.Length);
+                return true;
+            }
+
+            stem = null;
+            return false;
+        }
+
+        static bool HasStemMatch(List<FileCandidate> candidates, string stem)
+        {
+            for (int index = 0; index < candidates.Count; index++)
+            {
+                if (candidates[index].Stem.Equals(stem, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        static bool ContainsIgnoreCase(List<string> list, string value)
+        {
+            for (int index = 0; index < list.Count; index++)
+            {
+                if (list[index].Equals(value, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        static string MakeRelativePath(string rootDir, string fullPath)
+        {
+            return Path.GetRelativePath(rootDir, fullPath).Replace('\\', '/');
+        }
+
+        static string JoinFileNames(List<FileCandidate> candidates)
+        {
+            string[] names = new string[candidates.Count];
+            for (int index = 0; index < candidates.Count; index++)
+            {
+                names[index] = candidates[index].FileName;
+            }
+            return string.Join(", ", names);
+        }
+
+        static bool TryInferBinarySkeleton(string fileName, out bool isBinary)
+        {
+            return TryStripSkeletonSuffix(fileName, out _, out isBinary);
         }
     }
 }

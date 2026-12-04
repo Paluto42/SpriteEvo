@@ -12,6 +12,7 @@ namespace SpriteEvo
     {
         readonly CompSkeletonPawn comp;
         Rot4 facing;
+        bool appendedThisPreDraw;
 
         public PawnRenderNode_Skeleton(Pawn pawn, PawnRenderNodeProperties properties, PawnRenderTree tree, CompSkeletonPawn comp) : base(pawn, properties, tree)
         {
@@ -25,11 +26,22 @@ namespace SpriteEvo
         public SkeletonMapMeshes PreparedMeshes { get; internal set; }
         public int PreparedMeshRevision { get; internal set; } = -1;
         public SkeletonRenderEffect PreparedEffect { get; internal set; }
+        internal RenderNodeSkipFlags LastAppliedTreeSkipFlags { get; set; }
+
+        internal bool ConsumeAppendedFlag()
+        {
+            if (!appendedThisPreDraw) return false;
+            appendedThisPreDraw = false;
+            return true;
+        }
 
         public virtual void AppendRequest(PawnDrawParms parms, List<PawnGraphicDrawRequest> requests)
         {
-            // ParallelPreDraw 只保留绘制顺序和原版实际采用的朝向，不在工作线程操作图形资源。
-            facing = parms.facing;
+            // ParallelPreDraw 只保留绘制顺序和解析后的实际朝向，不在工作线程操作图形资源。
+            appendedThisPreDraw = true;
+            facing = Worker is PawnRenderNodeWorker_Skeleton skeletonWorker
+                ? skeletonWorker.ResolveDrawFacing(this, parms)
+                : parms.facing;
             requests.Add(new PawnGraphicDrawRequest(this));
         }
 
@@ -50,7 +62,7 @@ namespace SpriteEvo
             if (!parms.Portrait && !parms.Cache && comp != null && !comp.IsDestroyed)
             {
                 CompSkeletonPawn.ResolveEffectiveDrawFacing(parms.pawn, parms.facing, false, out Rot4 effectiveFacing, out bool flipHead);
-                comp.RecordMapMatrix(matrix, parms.pawn.DrawPos, effectiveFacing, flipHead, parms.posture);
+                comp.RecordMapMatrix(matrix, parms.pawn.DrawPos, effectiveFacing, facing, flipHead, parms.posture);
             }
 
             SkeletonRenderEffect effect = !parms.Portrait && !parms.DrawNow && comp != null

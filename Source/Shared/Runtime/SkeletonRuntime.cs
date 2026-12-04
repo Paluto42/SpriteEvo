@@ -3,6 +3,7 @@ using SpriteEvo.Rendering;
 using SpriteEvo.Runtime;
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using UnityEngine;
 using Verse;
 
@@ -19,6 +20,9 @@ namespace Spine38.Waylith.Runtime;
 
 internal partial class SkeletonRuntime : ISkeletonInstance
 {
+    static int nextInstanceId;
+
+    readonly int instanceId = Interlocked.Increment(ref nextInstanceId);
     readonly SkeletonRuntimeAsset asset;
     readonly Skeleton skeleton;
     readonly AnimationState state;
@@ -586,6 +590,8 @@ internal partial class SkeletonRuntime : ISkeletonInstance
         completedHandlers = null;
         eventHandlers = null;
         eventDataHandlers = null;
+        poseModifier = null;
+        subtreePoses?.Clear();
         state.ClearTracks();
         attachmentOverrides?.Clear();
         ClearAllExternalAttachments();
@@ -652,6 +658,10 @@ internal partial class SkeletonRuntime : ISkeletonInstance
 #else
         skeleton.UpdateWorldTransform();
 #endif
+        if (poseModifier != null && !disposed)
+        {
+            InvokePoseModifier();
+        }
         geometryDirty = true;
     }
 

@@ -236,6 +236,7 @@ namespace SpriteEvo
             state.completedHandlers = null;
             state.eventHandlers = null;
             state.eventDataHandlers = null;
+            state.poseModifier = null;
             base.PostDestroy(mode, previousMap);
         }
 
@@ -599,6 +600,18 @@ namespace SpriteEvo
             return true;
         }
 
+        public bool SetTrackTime(int track, float trackTime)
+        {
+            if (!state.SetTrackTime(track, trackTime)) return false;
+            OnTrackChanged(track);
+            return true;
+        }
+
+        public bool TryGetTrackTime(int track, out float trackTime)
+        {
+            return state.TryGetTrackTime(track, Animator, out trackTime);
+        }
+
         public bool SetTrackAlpha(int track, float alpha)
         {
             if (!state.SetTrackAlpha(track, alpha)) return false;
@@ -622,6 +635,16 @@ namespace SpriteEvo
         public bool TryGetBoneLocalTransform(string boneName, out SkeletonBoneTransform transform)
         {
             return state.TryGetBoneLocalTransform(boneName, out transform);
+        }
+
+        public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        {
+            state.SetPoseModifier(modifier, Animator);
+        }
+
+        public void InvalidatePose()
+        {
+            state.InvalidatePose(Animator);
         }
 
         // 获取当前骨骼局部空间到地图世界空间的变换矩阵（动画器未就绪时按需初始化）。

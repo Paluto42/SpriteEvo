@@ -158,7 +158,7 @@ public override void PostClose()
   - `RenderNodeSkipFlags`（按 Pawn 所有活跃通道**按位 OR** 合并生效；局部通道如 `head` 切勿填 `AllVanilla`，否则会隐藏整个人物全部原版节点）：
     - `Hair` / `Body` / `Apparel` / `AnimalBody` / `Carried` / `Overlays`：分别跳过对应原版节点；
     - `Head`：跳过原版头部及附带的胡子与面部纹身；`HeadBase`：仅跳过原版头底与断头残端，保留胡子与面部纹身；`Beard` / `HeadTattoo`：单独跳过胡子或面部纹身；
-    - `AllVanilla`：跳过全部原版角色渲染节点（含上述各项以外的其余原版节点）。
+    - `AllVanilla`：跳过全部原版角色渲染节点及携带原版部位 `skipFlag`（`Hair`/`Head`/`Beard`/`Eyes`/`Tattoos`）或继承原版部位类的第三方节点，保留状态覆盖层与使用自定义标记的第三方节点。
   - `SpineEffectDef` 专有字段：`altitudeLayer`（默认 `MoteOverhead`）、`altitudeOffset`、`fadeInTime`、`solidTime`（默认 `-1`，`< 0` 表示不按固定时长结束）、`fadeOutTime`、`destroyOnComplete`（默认 `true`）、`destroyIfTargetLost`（默认 `true`）、`followTargetFlip`（默认 `true`）、`followTargetRotation`、`realTime`、`ignoreMoteSaturation`（默认 `false`，设为 `true` 时忽略原版 250 Mote 饱和上限）、`antiOverlapFade`、`fadeAlphaCutoff`、`maxSlotDepthSpan`、`yFightingOffsetScalar01`、`soundOnSpawn`。
   - `SubEffecterDef_Skeleton`（继承原版 `SubEffecterDef`）：`effectDef`、`variantId`、`animationName`、`loop`（留空继承 `effectDef`）、`boneName`、`boneChannel`、`followTargetFlip`、`followTargetRotation`、`continuous`（`false` 单次触发，`true` 周期持续生成）。
 - **运行时配置模型（`SpriteEvo.Runtime` / `SpriteEvo.Assets`）**：`SkeletonModel` 将配置拆分为只读结构体 `SkeletonInstanceOptions`、`SkeletonMeshRenderOptions` 与 `SkeletonGraphicOptions`；`SkeletonAssetSource`（包含 `AnimationMix` 混合配置，对应 XML `SpineAssetDef.mixes` 中的 `AnimationMixSetting`）与 `SlotTint` 分别承载资产加载键与槽位初始染色。
@@ -181,10 +181,11 @@ public override void PostClose()
     <!-- 默认 Spine42；Spine 3.8 导出资源须显式填 Spine38 -->
     <runtimeVersion>Spine42</runtimeVersion>
     <assetFolder>Textures/Spine/Demo</assetFolder>
-    <atlasFile>demo.atlas.txt</atlasFile>
-    <skeletonFile>demo.skel.bytes</skeletonFile>
-    <!-- 可选：留空按 .skel/.skel.bytes（true）或 .json/.json.txt（false）后缀自动推断 -->
-    <binarySkeleton>true</binarySkeleton>
+    <!-- 可选：单目录仅一套模型时可全部留空自动发现；一目录多模型时填 <filePrefix>（按去掉复合后缀后的完整文件主名精确匹配）或只写 <skeletonFile>/<atlasFile> 自动配对 -->
+    <!-- <filePrefix>demo</filePrefix> -->
+    <!-- <atlasFile>demo.atlas.txt</atlasFile> -->
+    <!-- <skeletonFile>demo.skel.bytes</skeletonFile> -->
+    <!-- 可选：留空按解析后的 .skel/.skel.bytes（true）或 .json/.json.txt（false）后缀自动推断 -->
     <!-- 直通 Alpha 填 true；Spine 默认预乘 Alpha（PMA）保持 false -->
     <straightAlphaInput>false</straightAlphaInput>
     <scale>0.01</scale>

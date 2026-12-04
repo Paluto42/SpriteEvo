@@ -31,8 +31,7 @@ namespace SpriteEvo.Rendering
             public byte DR, DG, DB, DA; //4B
         }
 
-        // 24-byte AoS layout; reuses Mesh.CpuStorage in place via MarkCpuStorageChanged
-        // to avoid legacy multi-stream unpacking and native buffer reallocation.
+        // 24 字节紧凑交错布局；通过 MarkCpuStorageChanged 原地复用 Mesh.CpuStorage，避免多流拆包与底层缓冲重分配。
         static readonly VertexLayout CompactLayout = new(
         [
             new(VertexAttributeSemantic.Position,  VertexAttributeFormat.Float32, 3, 0, -1),
@@ -40,8 +39,7 @@ namespace SpriteEvo.Rendering
             new(VertexAttributeSemantic.TexCoord0, VertexAttributeFormat.Float32, 2, 0, -1)
         ]);
 
-        // 28-byte tint-black layout;
-        // enabled only when a segment has non-zero dark colors (packed in TexCoord1).
+        // 28 字节暗色混合布局；仅在绘制段存在非零暗色时启用（暗色打包在 TexCoord1）。
         static readonly VertexLayout TintBlackLayout = new(
         [
             new(VertexAttributeSemantic.Position,  VertexAttributeFormat.Float32, 3, 0, -1),

@@ -182,7 +182,8 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
                 texture.CoreTexture.Opaque = isOpaque;
                 texture.CoreTexture.ReplaceCpuData(width, height, LoadedTextureFormat.Rgba32, [rgba], mipCount, false, false);
                 texture.CoreTexture.CpuData.AlphaIsPremultiplied = upload.PremultipliedAlpha;
-                // updateMipmaps=false 交由 Waylith GPU Compute Mipmapper 生成多级 mip；makeNoLongerReadable=true 上传后立即释放 CPU 像素副本。
+                // updateMipmaps=false 交由 Waylith GPU Compute Mipmapper 生成多级 mip
+                // makeNoLongerReadable=true 上传后立即释放 CPU 像素副本
                 texture.CoreTexture.Apply(false, true);
                 upload.Page.width = width;
                 upload.Page.height = height;

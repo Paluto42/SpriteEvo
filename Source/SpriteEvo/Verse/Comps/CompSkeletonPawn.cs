@@ -20,6 +20,7 @@ namespace SpriteEvo
         int lastMapFrame;
         Vector3 lastMapDrawPos;
         Rot4 lastMapFacing;
+        Rot4 lastMapResolvedFacing;
         bool lastMapFlipHead;
         PawnPosture lastMapPosture;
         Matrix4x4 lastMapMatrix;
@@ -166,6 +167,13 @@ namespace SpriteEvo
                 drawOffset = drawOffsetOverride ?? def.ResolveDrawOffset(variantId),
                 portraitOffset = pawnRender.portraitOffset,
                 portraitFlipX = pawnRender.portraitFlipX,
+                bedOffset = pawnRender.bedOffset,
+                bedFacing = pawnRender.bedFacing,
+                ignoreBedRotation = pawnRender.ignoreBedRotation,
+                bedAngle = pawnRender.bedAngle,
+                bedFlipX = pawnRender.bedFlipX,
+                bedDraw = pawnRender.bedDraw,
+                hideInCoveredBed = pawnRender.hideInCoveredBed,
                 facingDraw = def.ResolveFacingDraw(variantId),
                 flipMode = def.ResolveFlipMode(variantId),
                 ignoreBodyRotation = render.ignoreBodyRotation,
@@ -204,11 +212,12 @@ namespace SpriteEvo
             }
         }
 
-        internal void RecordMapMatrix(Matrix4x4 matrix, Vector3 drawPos, Rot4 facing, bool flipHead, PawnPosture posture)
+        internal void RecordMapMatrix(Matrix4x4 matrix, Vector3 drawPos, Rot4 facing, Rot4 resolvedFacing, bool flipHead, PawnPosture posture)
         {
             lastMapMatrix = matrix;
             lastMapDrawPos = drawPos;
             lastMapFacing = facing;
+            lastMapResolvedFacing = resolvedFacing;
             lastMapFlipHead = flipHead;
             lastMapPosture = posture;
             lastMapFrame = Time.frameCount;
@@ -228,8 +237,13 @@ namespace SpriteEvo
             HorizontalFlipMode mode = def != null
                 ? def.ResolveFlipMode(state.activeVariantId)
                 : HorizontalFlipMode.None;
-            SkeletonHostUtil.UpdateHorizontalFacing(mode, pawn.Rotation, ref state.lastHorizontalWest);
-            currentAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(pawn.Rotation));
+            PawnPosture posture = pawn.GetPosture();
+            if (posture == PawnPosture.Standing || pawn.Crawling)
+            {
+                SkeletonHostUtil.UpdateHorizontalFacing(mode, pawn.Rotation, ref state.lastHorizontalWest);
+            }
+            Rot4 resolvedFacing = ResolveTickFacing(pawn, def, posture);
+            currentAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(resolvedFacing));
             if (serial != commitSerial || currentAnimator.IsDisposed) return;
 
             if (def?.physics != null && def.physics.worldMotion)
@@ -239,10 +253,10 @@ namespace SpriteEvo
                     currentAnimator.ResetWorldMotion();
                     lastMotionMap = pawn.Map;
                 }
-                SyncWorldMotion(currentAnimator, def, state.activeVariantId, pawn, state.lastHorizontalWest);
+                SyncWorldMotion(currentAnimator, def, state.activeVariantId, pawn, posture, resolvedFacing, state.lastHorizontalWest);
             }
 
-            runner?.NotifyFacingChanged(pawn.Rotation);
+            runner?.NotifyFacingChanged(resolvedFacing);
 
             float deltaSeconds = Mathf.Clamp(ticksPassed / 60f, 0f, 0.25f);
             if (serial != commitSerial || currentAnimator.IsDisposed) return;
@@ -294,18 +308,92 @@ namespace SpriteEvo
             }
         }
 
-        void SyncWorldMotion(SkeletonAnimatorBase targetAnimator, SpineSkeletonDef def, string variantId, Pawn pawn, bool lastHorizontalWest)
+        static PawnDrawParms BuildTickDrawParms(Pawn pawn, PawnPosture posture, Building_Bed bed, Rot4 baseFacing)
+        {
+            ResolveEffectiveDrawFacing(pawn, baseFacing, false, out Rot4 effectiveFacing, out bool flipHead);
+            return new PawnDrawParms
+            {
+                pawn = pawn,
+                facing = effectiveFacing,
+                posture = posture,
+                bed = bed,
+                dead = pawn.Dead,
+                crawling = pawn.Crawling,
+                swimming = pawn.Swimming,
+                flipHead = flipHead
+            };
+        }
+
+        Rot4 ResolveTickFacing(Pawn pawn, SpineSkeletonDef def, PawnPosture posture)
+        {
+            if (posture == PawnPosture.Standing || pawn.Crawling) return pawn.Rotation;
+
+            PawnRenderer renderer = pawn.Drawer?.renderer;
+            Rot4 baseFacing = renderer != null ? renderer.LayingFacing() : pawn.Rotation;
+            Building_Bed bed = posture.InBed() ? pawn.CurrentBed() : null;
+            if (renderNode != null && renderNode.Worker is PawnRenderNodeWorker_Skeleton worker)
+            {
+                PawnDrawParms parms = BuildTickDrawParms(pawn, posture, bed, baseFacing);
+                return worker.ResolveDrawFacing(renderNode, parms);
+            }
+            if (bed != null && def?.pawnRender != null)
+            {
+                BedDrawTransform bedOverride = def.pawnRender.bedDraw?.Resolve(bed.Rotation);
+                if (bedOverride?.facing is { IsValid: true } overrideFacing) return overrideFacing;
+                if (def.pawnRender.bedFacing is { IsValid: true } bedFacing) return bedFacing;
+            }
+            return baseFacing;
+        }
+
+        void SyncWorldMotion(
+            SkeletonAnimatorBase targetAnimator,
+            SpineSkeletonDef def,
+            string variantId,
+            Pawn pawn,
+            PawnPosture posture,
+            Rot4 facing,
+            bool lastHorizontalWest)
         {
             if (targetAnimator == null || def?.meshRender == null || pawn == null) return;
 
             Vector3 drawPos = pawn.DrawPos;
-            Rot4 facing = pawn.Rotation;
+            Building_Bed bed = posture.InBed() ? pawn.CurrentBed() : null;
             Vector2 drawSize = def.ResolveEffectiveDrawSize(variantId, facing, drawScaleOverride);
-            bool flipX = SkeletonHostUtil.GetEffectiveFlipX(def.ResolveFlipMode(variantId), facing, state.activeFlipX, lastHorizontalWest);
+            bool flipX;
+            bool ignoreRotation;
+            float drawAngle;
+            if (renderNode != null && renderNode.Worker is PawnRenderNodeWorker_Skeleton worker)
+            {
+                PawnRenderer renderer = pawn.Drawer?.renderer;
+                Rot4 baseFacing = posture == PawnPosture.Standing || pawn.Crawling
+                    ? pawn.Rotation
+                    : (renderer != null ? renderer.LayingFacing() : pawn.Rotation);
+                PawnDrawParms parms = BuildTickDrawParms(pawn, posture, bed, baseFacing);
+                worker.ResolveWorldMotionTransform(renderNode, parms, facing, out flipX, out ignoreRotation, out drawAngle);
+            }
+            else
+            {
+                PawnRenderProperties pawnRender = def.pawnRender;
+                BedDrawTransform bedOverride = bed != null ? pawnRender?.bedDraw?.Resolve(bed.Rotation) : null;
+                if (bed != null && (bedOverride?.flipX ?? pawnRender?.bedFlipX) is bool forcedBedFlip)
+                {
+                    flipX = forcedBedFlip;
+                }
+                else
+                {
+                    bool hasFixedBedFacing = bed != null && (bedOverride?.facing is { IsValid: true } || pawnRender?.bedFacing is { IsValid: true });
+                    bool useHorizontalMemory = !hasFixedBedFacing;
+                    flipX = SkeletonHostUtil.GetEffectiveFlipX(def.ResolveFlipMode(variantId), facing, state.activeFlipX, useHorizontalMemory && lastHorizontalWest);
+                }
+                ignoreRotation = bed != null && (bedOverride?.ignoreRotation ?? pawnRender?.ignoreBedRotation) is bool forcedIgnoreBed
+                    ? forcedIgnoreBed
+                    : def.meshRender.ignoreBodyRotation;
+                drawAngle = bed != null ? (bedOverride?.angle ?? pawnRender?.bedAngle ?? 0f) : 0f;
+            }
             Vector2 signedScale = new(drawSize.x * (flipX ? -1f : 1f), drawSize.y);
-            float rotationDeg = def.meshRender.ignoreBodyRotation || pawn.Drawer?.renderer == null
-                ? 0f
-                : pawn.Drawer.renderer.BodyAngle(PawnRenderFlags.None);
+            float rotationDeg = ignoreRotation || pawn.Drawer?.renderer == null
+                ? drawAngle
+                : pawn.Drawer.renderer.BodyAngle(PawnRenderFlags.None) + drawAngle;
             targetAnimator.NotifyWorldTransform(new Vector2(drawPos.x, drawPos.z), rotationDeg, signedScale);
         }
 
@@ -333,6 +421,7 @@ namespace SpriteEvo
                 lastMapPosture == posture &&
                 Vector3.SqrMagnitude(pawn.DrawPos - lastMapDrawPos) < 0.000001f)
             {
+                resolvedFacing = lastMapResolvedFacing;
                 nodeMatrix = lastMapMatrix;
                 return true;
             }
@@ -369,6 +458,10 @@ namespace SpriteEvo
                 swimming = pawn.Swimming,
                 flipHead = flipHead
             };
+            if (renderNode.Worker is PawnRenderNodeWorker_Skeleton worker)
+            {
+                resolvedFacing = worker.ResolveDrawFacing(renderNode, parms);
+            }
             return renderTree.TryGetMatrix(renderNode, parms, out nodeMatrix);
         }
 
@@ -424,14 +517,18 @@ namespace SpriteEvo
         internal override void PrepareVariantAnimator(SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId, SkeletonCompState.VariantAppearance prepared)
         {
             Pawn pawn = (Pawn)parent;
-            Rot4 facing = pawn.Rotation;
-            SkeletonHostUtil.UpdateHorizontalFacing(def.ResolveFlipMode(variantId), facing, ref prepared.lastHorizontalWest);
+            PawnPosture posture = pawn.GetPosture();
+            if (posture == PawnPosture.Standing || pawn.Crawling)
+            {
+                SkeletonHostUtil.UpdateHorizontalFacing(def.ResolveFlipMode(variantId), pawn.Rotation, ref prepared.lastHorizontalWest);
+            }
+            Rot4 facing = ResolveTickFacing(pawn, def, posture);
             nextAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(facing));
             state.FilterAndApplyStateForVariant(nextAnimator, prepared);
             SkeletonHostUtil.ApplyApparelSkins(pawn, def, variantId, nextAnimator, tmpApparelSkins ??= []);
             if (def.physics != null && def.physics.worldMotion && pawn.Spawned)
             {
-                SyncWorldMotion(nextAnimator, def, variantId, pawn, prepared.lastHorizontalWest);
+                SyncWorldMotion(nextAnimator, def, variantId, pawn, posture, facing, prepared.lastHorizontalWest);
             }
         }
 
@@ -464,16 +561,20 @@ namespace SpriteEvo
         internal override void BindCreatedRecord(SkeletonHostRecord targetModel, SpineSkeletonDef def, string variantId, int expectedCommitSerial)
         {
             Pawn pawn = (Pawn)parent;
-            Rot4 initialFacing = pawn.Rotation;
+            PawnPosture posture = pawn.GetPosture();
             HorizontalFlipMode mode = def.ResolveFlipMode(variantId);
-            SkeletonHostUtil.UpdateHorizontalFacing(mode, initialFacing, ref state.lastHorizontalWest);
+            if (posture == PawnPosture.Standing || pawn.Crawling)
+            {
+                SkeletonHostUtil.UpdateHorizontalFacing(mode, pawn.Rotation, ref state.lastHorizontalWest);
+            }
+            Rot4 initialFacing = ResolveTickFacing(pawn, def, posture);
             targetModel.Animator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(initialFacing));
             state.ApplySavedState(targetModel.Animator, def, out bool restoredFromSave);
             SkeletonHostUtil.ApplyApparelSkins(pawn, def, variantId, targetModel.Animator, tmpApparelSkins ??= []);
             if (def.physics != null && def.physics.worldMotion && pawn.Spawned)
             {
                 lastMotionMap = pawn.Map;
-                SyncWorldMotion(targetModel.Animator, def, variantId, pawn, state.lastHorizontalWest);
+                SyncWorldMotion(targetModel.Animator, def, variantId, pawn, posture, initialFacing, state.lastHorizontalWest);
             }
 
             FinalizeCreatedRecord(targetModel, def, variantId, expectedCommitSerial, restoredFromSave, SkeletonHostKind.MapPawn, pawn, initialFacing);

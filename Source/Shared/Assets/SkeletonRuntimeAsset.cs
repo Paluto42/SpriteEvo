@@ -524,7 +524,23 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
         string page = null;
         bool inHeader = false;
         string line;
+#if SPINE42
+        // 对齐 Spine 4.2 Atlas 解析器：先跳过首行前空行与顶层全局键值头（含冒号），再进入首页。
+        line = reader.ReadLine();
+        while (line != null && line.Trim().Length == 0)
+        {
+            line = reader.ReadLine();
+        }
+        while (line != null)
+        {
+            string headerTrimmed = line.Trim();
+            if (headerTrimmed.Length == 0 || headerTrimmed.IndexOf(':') < 0) break;
+            line = reader.ReadLine();
+        }
+        for (; line != null; line = reader.ReadLine())
+#else
         while ((line = reader.ReadLine()) != null)
+#endif
         {
             string trimmed = line.Trim();
             if (trimmed.Length == 0)

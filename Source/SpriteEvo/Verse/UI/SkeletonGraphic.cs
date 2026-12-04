@@ -22,6 +22,8 @@ namespace SpriteEvo.UI
     {
         // 单批次顶点上限（16384 个三角形），防止外部 UI 框架 16-bit 索引缓冲溢出或截断。
         const int MaxVerticesPerChunk = 49152;
+        // 单个三角形经矩形四边裁剪（缓冲区上限 8 顶点）最多产出 6 个三角形（18 个顶点）。
+        const int MaxClippedTriangleVertices = 18;
 
         readonly SkeletonHostKind hostKind;
         readonly bool resetOnSceneChange;
@@ -107,6 +109,9 @@ namespace SpriteEvo.UI
         internal SkeletonAnimatorBase Animator => animator;
 
         protected SkeletonAnimatorBase CurrentAnimator => animator;
+
+        /// <summary>原生 Waylith UI 绘制后端当前是否可用；后端内部接口失效后返回 false。</summary>
+        public static bool IsNativeUiAvailable => WaylithGraphicBridge.IsBackendAvailable;
 
         public bool HasSkeleton
         {
@@ -530,6 +535,17 @@ namespace SpriteEvo.UI
 
         public virtual void Draw(Rect rect, Color tint, bool clipToRect)
         {
+            DrawNative<object>(rect, tint, clipToRect, null, null);
+        }
+
+        /// <summary>绘制到原生 Waylith UI，并按材质段回调解析自定义着色器与 uniform；回调返回 false 或空着色器时该段自动回退到内置着色器。</summary>
+        public virtual void Draw<T>(Rect rect, Color tint, bool clipToRect, T state, ResolveGraphicMaterial<T> resolveMaterial)
+        {
+            DrawNative(rect, tint, clipToRect, state, resolveMaterial);
+        }
+
+        void DrawNative<T>(Rect rect, Color tint, bool clipToRect, T state, ResolveGraphicMaterial<T> resolveMaterial)
+        {
             if (Event.current == null || Event.current.type != EventType.Repaint) return;
 
             Rect localFrame = new(-rect.width * 0.5f, -rect.height * 0.5f, rect.width, rect.height);
@@ -539,7 +555,7 @@ namespace SpriteEvo.UI
             }
 
             Color32 skeletonColor = currentModel.MeshRender.SkeletonColor ?? new Color32(255, 255, 255, 255);
-            WaylithGraphicBridge.DrawInstance(currentInstance, skeletonColor, in rect, in origin, in scale, tint, clipToRect, Grayscale);
+            WaylithGraphicBridge.DrawInstance(currentInstance, skeletonColor, in rect, in origin, in scale, tint, clipToRect, Grayscale, state, resolveMaterial);
         }
 
         // 顶点切片为复用缓冲，必须在回调内同步消费且不可对同一视图递归调用；按暗色连续段提交以支持 Tint Black。
@@ -583,6 +599,7 @@ namespace SpriteEvo.UI
 
                     tmpVertices.Clear();
                     tmpVertices.EnsureCapacity(Math.Min(usableIndices, MaxVerticesPerChunk));
+                    int nextTriangleMaxVertices = clipToRect ? MaxClippedTriangleVertices : 3;
                     Color32 runDark = default;
                     bool hasRun = false;
 
@@ -600,7 +617,7 @@ namespace SpriteEvo.UI
 
                         Color32 triDark = hasDarkList ? SkeletonGraphicLayout.MultiplyDarkRgb(darkColors[i0], in baseTint) : default;
                         bool darkChanged = hasRun && (runDark.r != triDark.r || runDark.g != triDark.g || runDark.b != triDark.b);
-                        if ((darkChanged || tmpVertices.Count >= MaxVerticesPerChunk) && tmpVertices.Count > 0)
+                        if ((darkChanged || tmpVertices.Count + nextTriangleMaxVertices > MaxVerticesPerChunk) && tmpVertices.Count > 0)
                         {
                             submit(target, CollectionsMarshal.AsSpan(tmpVertices), segment.Texture, segment.BlendMode, pma, runDark);
                             tmpVertices.Clear();
@@ -746,6 +763,16 @@ namespace SpriteEvo.UI
         }
 
         public bool SetTrackTimeScale(int track, float timeScale) => CanControlMainThread && animator.SetTrackTimeScale(track, timeScale);
+        public bool SetTrackTime(int track, float trackTime) => CanControlMainThread && animator.SetTrackTime(track, trackTime);
+        public bool TryGetTrackTime(int track, out float trackTime)
+        {
+            if (!CanControlMainThread)
+            {
+                trackTime = 0f;
+                return false;
+            }
+            return animator.TryGetTrackTime(track, out trackTime);
+        }
         public bool SetTrackAlpha(int track, float alpha) => CanControlMainThread && animator.SetTrackAlpha(track, alpha);
         public bool ClearTrack(int track) => CanControlMainThread && animator.ClearTrack(track);
 
@@ -757,6 +784,16 @@ namespace SpriteEvo.UI
                 return false;
             }
             return animator.TryGetBoneLocalPosition(boneName, out position);
+        }
+
+        public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        {
+            if (CanControlMainThread) animator.SetPoseModifier(modifier);
+        }
+
+        public void InvalidatePose()
+        {
+            if (CanControlMainThread) animator.InvalidatePose();
         }
 
         public bool TryGetBoneLocalTransform(string boneName, out SkeletonBoneTransform transform)

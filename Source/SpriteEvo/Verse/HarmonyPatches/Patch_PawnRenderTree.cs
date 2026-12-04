@@ -3,6 +3,7 @@ using RimWorld;
 using SpriteEvo.Runtime;
 using System.Collections.Generic;
 using System.Reflection;
+using UnityEngine;
 using Verse;
 
 namespace SpriteEvo.HarmonyPatches
@@ -81,45 +82,165 @@ namespace SpriteEvo.HarmonyPatches
 
         [HarmonyPatch(nameof(PawnRenderTree.ParallelPreDraw), [typeof(PawnDrawParms)])]
         [HarmonyPostfix]
-        static void Postfix_ParallelPreDraw(List<PawnGraphicDrawRequest> ___drawRequests, PawnDrawParms parms)
+        static void Postfix_ParallelPreDraw(PawnRenderTree __instance, List<PawnGraphicDrawRequest> ___drawRequests, PawnDrawParms parms)
+        {
+            if (__instance.rootNode == null || ___drawRequests.Count == 0) return;
+
+            RenderNodeSkipFlags flags = CollectSkipFlags(___drawRequests, parms, out bool hasSkeletonNode, out bool rebuilt, out RenderNodeSkipFlags previousFlags);
+            if (!hasSkeletonNode) return;
+
+            if (!rebuilt)
+            {
+                if (flags == previousFlags) return;
+
+                // 若当前跳过标记比缓存时更宽松，原版未触发重建则先前被移除的节点不会回来，此处主动重建请求并刷新矩阵/材质。
+                if ((previousFlags & ~flags) != 0)
+                {
+                    RebuildDrawRequests(__instance, ___drawRequests, parms);
+                    return;
+                }
+            }
+
+            if (flags != RenderNodeSkipFlags.None)
+            {
+                FilterDrawRequests(___drawRequests, flags);
+            }
+            StoreAppliedSkipFlags(___drawRequests, flags);
+        }
+
+        static RenderNodeSkipFlags CollectSkipFlags(
+            List<PawnGraphicDrawRequest> drawRequests,
+            PawnDrawParms parms,
+            out bool hasSkeletonNode,
+            out bool rebuilt,
+            out RenderNodeSkipFlags previousFlags)
         {
             RenderNodeSkipFlags flags = RenderNodeSkipFlags.None;
+            hasSkeletonNode = false;
+            rebuilt = false;
+            previousFlags = RenderNodeSkipFlags.None;
             PawnRenderNode_Skeleton lastNode = null;
-            for (int index = 0; index < ___drawRequests.Count; index++)
+            for (int index = 0; index < drawRequests.Count; index++)
             {
-                if (___drawRequests[index].node is not PawnRenderNode_Skeleton node || ReferenceEquals(node, lastNode)) continue;
+                if (drawRequests[index].node is not PawnRenderNode_Skeleton node || ReferenceEquals(node, lastNode)) continue;
 
                 lastNode = node;
+                if (!hasSkeletonNode)
+                {
+                    hasSkeletonNode = true;
+                    previousFlags = node.LastAppliedTreeSkipFlags;
+                }
+                if (node.ConsumeAppendedFlag())
+                {
+                    rebuilt = true;
+                }
                 if (node.Comp != null)
                 {
                     flags |= node.Comp.ResolveSkipNodes(parms);
                 }
             }
-            if (flags == RenderNodeSkipFlags.None) return;
 
+            return flags;
+        }
+
+        static void FilterDrawRequests(List<PawnGraphicDrawRequest> drawRequests, RenderNodeSkipFlags flags)
+        {
             bool hideAllVanilla = (flags & RenderNodeSkipFlags.AllVanilla) != 0;
-            for (int index = ___drawRequests.Count - 1; index >= 0; index--)
+            for (int index = drawRequests.Count - 1; index >= 0; index--)
             {
-                PawnRenderNode node = ___drawRequests[index].node;
+                PawnRenderNode node = drawRequests[index].node;
                 if (node is null or PawnRenderNode_Skeleton) continue;
 
                 if (hideAllVanilla)
                 {
-                    if (IsVanillaNode(node) && node.Worker is not PawnRenderNodeWorker_OverlayStatus)
+                    if (ShouldSkipForAllVanilla(node))
                     {
-                        ___drawRequests.RemoveAt(index);
+                        drawRequests.RemoveAt(index);
                     }
                     continue;
                 }
 
                 if (ShouldSkipNode(node, flags))
                 {
-                    ___drawRequests.RemoveAt(index);
+                    drawRequests.RemoveAt(index);
                 }
             }
         }
 
-        static bool IsVanillaNode(PawnRenderNode node)
+        static void StoreAppliedSkipFlags(List<PawnGraphicDrawRequest> drawRequests, RenderNodeSkipFlags flags)
+        {
+            PawnRenderNode_Skeleton lastNode = null;
+            for (int index = 0; index < drawRequests.Count; index++)
+            {
+                if (drawRequests[index].node is not PawnRenderNode_Skeleton node || ReferenceEquals(node, lastNode)) continue;
+
+                lastNode = node;
+                node.LastAppliedTreeSkipFlags = flags;
+            }
+        }
+
+        static void RebuildDrawRequests(PawnRenderTree tree, List<PawnGraphicDrawRequest> drawRequests, PawnDrawParms parms)
+        {
+            drawRequests.Clear();
+            tree.rootNode.AppendRequests(parms, drawRequests);
+            RenderNodeSkipFlags flags = CollectSkipFlags(drawRequests, parms, out _, out _, out _);
+            if (flags != RenderNodeSkipFlags.None)
+            {
+                FilterDrawRequests(drawRequests, flags);
+            }
+            StoreAppliedSkipFlags(drawRequests, flags);
+
+            for (int index = 0; index < drawRequests.Count; index++)
+            {
+                PawnGraphicDrawRequest request = drawRequests[index];
+                if (!tree.TryGetMatrix(request.node, parms, out Matrix4x4 matrix))
+                {
+                    break;
+                }
+                if (request.node.CheckMaterialEveryDrawRequest)
+                {
+                    request.material = request.node.Worker.GetFinalizedMaterial(request.node, parms);
+                }
+                request.preDrawnComputedMatrix = matrix;
+                drawRequests[index] = request;
+            }
+        }
+
+        public static bool ShouldSkipForAllVanilla(PawnRenderNode node)
+        {
+            if (node.Worker is PawnRenderNodeWorker_OverlayStatus) return false;
+            if (IsVanillaNode(node)) return true;
+
+            // 仅隐藏携带原版身体/头部 skipFlag 或继承原版部位节点类的第三方部位节点；
+            // 保留使用自定义 skipFlag 或直接继承 PawnRenderNode 的第三方 HUD/附件节点。
+            if (IsVanillaBodyPartSkipFlag(node.Props?.skipFlag)) return true;
+
+            return node is PawnRenderNode_Body
+                || node is PawnRenderNode_Head
+                || node is PawnRenderNode_Hair
+                || node is PawnRenderNode_Apparel
+                || node is PawnRenderNode_Beard
+                || node is PawnRenderNode_Stump
+                || node is PawnRenderNode_Swaddle
+                || node is PawnRenderNode_Tattoo_Body
+                || node is PawnRenderNode_Tattoo_Head
+                || node is PawnRenderNode_AnimalPart
+                || node is PawnRenderNode_AttachmentHead
+                || node.Worker is PawnRenderNodeWorker_Carried;
+        }
+
+        static bool IsVanillaBodyPartSkipFlag(RenderSkipFlagDef skipFlag)
+        {
+            if (skipFlag == null || skipFlag == RenderSkipFlagDefOf.None) return false;
+
+            return skipFlag == RenderSkipFlagDefOf.Hair
+                || skipFlag == RenderSkipFlagDefOf.Head
+                || skipFlag == RenderSkipFlagDefOf.Beard
+                || skipFlag == RenderSkipFlagDefOf.Eyes
+                || (RenderSkipFlagDefOf.Tattoos != null && skipFlag == RenderSkipFlagDefOf.Tattoos);
+        }
+
+        public static bool IsVanillaNode(PawnRenderNode node)
         {
             if (node.GetType().Assembly != vanillaAssembly) return false;
 
@@ -146,7 +267,7 @@ namespace SpriteEvo.HarmonyPatches
             return true;
         }
 
-        static bool ShouldSkipNode(PawnRenderNode node, RenderNodeSkipFlags flags)
+        public static bool ShouldSkipNode(PawnRenderNode node, RenderNodeSkipFlags flags)
         {
             PawnRenderNodeProperties properties = node.Props;
             if (properties != null)
@@ -190,7 +311,7 @@ namespace SpriteEvo.HarmonyPatches
             return false;
         }
 
-        static bool IsOverlayOrAccessoryNode(PawnRenderNode node)
+        public static bool IsOverlayOrAccessoryNode(PawnRenderNode node)
         {
             return node is PawnRenderNode_Beard ||
                 node is PawnRenderNode_Stump ||

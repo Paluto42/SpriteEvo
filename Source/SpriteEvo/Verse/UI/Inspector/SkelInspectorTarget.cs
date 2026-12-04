@@ -687,7 +687,16 @@ namespace SpriteEvo.UI
                     hasCustomRotMode ||
                     pawnRender.useRottenColor ||
                     pawnRender.baseLayer != 0f ||
-                    pawnRender.skipNodes != RenderNodeSkipFlags.None)
+                    pawnRender.skipNodes != RenderNodeSkipFlags.None ||
+                    pawnRender.portraitOffset != Vector3.zero ||
+                    pawnRender.portraitFlipX.HasValue ||
+                    pawnRender.bedOffset != Vector3.zero ||
+                    pawnRender.bedFacing is { IsValid: true } ||
+                    pawnRender.ignoreBedRotation.HasValue ||
+                    pawnRender.bedAngle != 0f ||
+                    pawnRender.bedFlipX.HasValue ||
+                    (pawnRender.bedDraw != null && pawnRender.bedDraw.HasAny) ||
+                    pawnRender.hideInCoveredBed)
                 {
                     sb.AppendLine();
                     sb.AppendLine("<pawnRender>");
@@ -719,11 +728,94 @@ namespace SpriteEvo.UI
                     {
                         sb.Append("  <skipNodes>").Append(pawnRender.skipNodes).AppendLine("</skipNodes>");
                     }
+                    if (pawnRender.portraitOffset != Vector3.zero)
+                    {
+                        sb.Append("  <portraitOffset>(")
+                            .Append(pawnRender.portraitOffset.x.ToString("0.####", inv)).Append(", ")
+                            .Append(pawnRender.portraitOffset.y.ToString("0.####", inv)).Append(", ")
+                            .Append(pawnRender.portraitOffset.z.ToString("0.####", inv)).AppendLine(")</portraitOffset>");
+                    }
+                    if (pawnRender.portraitFlipX.HasValue)
+                    {
+                        sb.Append("  <portraitFlipX>").Append(pawnRender.portraitFlipX.Value ? "true" : "false").AppendLine("</portraitFlipX>");
+                    }
+                    if (pawnRender.bedOffset != Vector3.zero)
+                    {
+                        sb.Append("  <bedOffset>(")
+                            .Append(pawnRender.bedOffset.x.ToString("0.####", inv)).Append(", ")
+                            .Append(pawnRender.bedOffset.y.ToString("0.####", inv)).Append(", ")
+                            .Append(pawnRender.bedOffset.z.ToString("0.####", inv)).AppendLine(")</bedOffset>");
+                    }
+                    if (pawnRender.bedFacing is { IsValid: true } bedFacing)
+                    {
+                        sb.Append("  <bedFacing>").Append(bedFacing.ToStringWord()).AppendLine("</bedFacing>");
+                    }
+                    if (pawnRender.ignoreBedRotation.HasValue)
+                    {
+                        sb.Append("  <ignoreBedRotation>").Append(pawnRender.ignoreBedRotation.Value ? "true" : "false").AppendLine("</ignoreBedRotation>");
+                    }
+                    if (pawnRender.bedAngle != 0f)
+                    {
+                        sb.Append("  <bedAngle>").Append(pawnRender.bedAngle.ToString("0.####", inv)).AppendLine("</bedAngle>");
+                    }
+                    if (pawnRender.bedFlipX.HasValue)
+                    {
+                        sb.Append("  <bedFlipX>").Append(pawnRender.bedFlipX.Value ? "true" : "false").AppendLine("</bedFlipX>");
+                    }
+                    if (pawnRender.bedDraw != null && pawnRender.bedDraw.HasAny)
+                    {
+                        sb.AppendLine("  <bedDraw>");
+                        AppendBedDrawXml(sb, "north", pawnRender.bedDraw.north, inv);
+                        AppendBedDrawXml(sb, "east", pawnRender.bedDraw.east, inv);
+                        AppendBedDrawXml(sb, "south", pawnRender.bedDraw.south, inv);
+                        AppendBedDrawXml(sb, "west", pawnRender.bedDraw.west, inv);
+                        sb.AppendLine("  </bedDraw>");
+                    }
+                    if (pawnRender.hideInCoveredBed)
+                    {
+                        sb.AppendLine("  <hideInCoveredBed>true</hideInCoveredBed>");
+                    }
                     sb.Append("</pawnRender>");
                 }
             }
 
             return sb.ToString();
+        }
+
+        static void AppendBedDrawXml(StringBuilder sb, string tag, BedDrawTransform transform, CultureInfo inv)
+        {
+            if (transform == null ||
+                (!transform.angle.HasValue && !transform.offset.HasValue && !transform.facing.HasValue && !transform.flipX.HasValue && !transform.ignoreRotation.HasValue))
+            {
+                return;
+            }
+
+            sb.Append("    <").Append(tag).AppendLine(">");
+            if (transform.angle.HasValue)
+            {
+                sb.Append("      <angle>").Append(transform.angle.Value.ToString("0.####", inv)).AppendLine("</angle>");
+            }
+            if (transform.offset.HasValue)
+            {
+                Vector3 offset = transform.offset.Value;
+                sb.Append("      <offset>(")
+                    .Append(offset.x.ToString("0.####", inv)).Append(", ")
+                    .Append(offset.y.ToString("0.####", inv)).Append(", ")
+                    .Append(offset.z.ToString("0.####", inv)).AppendLine(")</offset>");
+            }
+            if (transform.facing is { IsValid: true } facing)
+            {
+                sb.Append("      <facing>").Append(facing.ToStringWord()).AppendLine("</facing>");
+            }
+            if (transform.flipX.HasValue)
+            {
+                sb.Append("      <flipX>").Append(transform.flipX.Value ? "true" : "false").AppendLine("</flipX>");
+            }
+            if (transform.ignoreRotation.HasValue)
+            {
+                sb.Append("      <ignoreRotation>").Append(transform.ignoreRotation.Value ? "true" : "false").AppendLine("</ignoreRotation>");
+            }
+            sb.Append("    </").Append(tag).AppendLine(">");
         }
 
         static void AppendFacingDrawXml(StringBuilder sb, string tag, FacingDrawTransform transform, CultureInfo inv)

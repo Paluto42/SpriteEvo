@@ -50,6 +50,7 @@ namespace SpriteEvo.Runtime
         float physicsWind;
         float physicsGravity;
         float physicsMixScale = 1f;
+        Action<ISkeletonPoseContext> poseModifier;
 
         ISkeletonInstance ActiveInstance
         {
@@ -590,6 +591,25 @@ namespace SpriteEvo.Runtime
             return true;
         }
 
+        public override bool SetTrackTime(int track, float trackTime)
+        {
+            if (ActiveInstance == null || !ActiveInstance.SetTrackTime(track, trackTime)) return false;
+
+            trackSyncRevision++;
+            return true;
+        }
+
+        public override bool TryGetTrackTime(int track, out float trackTime)
+        {
+            ISkeletonInstance active = ActiveInstance;
+            if (active == null)
+            {
+                trackTime = 0f;
+                return false;
+            }
+            return active.TryGetTrackTime(track, out trackTime);
+        }
+
         public override bool SetTrackAlpha(int track, float alpha)
         {
             if (ActiveInstance == null || !ActiveInstance.SetTrackAlpha(track, alpha)) return false;
@@ -627,6 +647,19 @@ namespace SpriteEvo.Runtime
             }
 
             return renderInstance.TryGetBoneLocalTransform(boneName, out transform);
+        }
+
+        public override void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        {
+            if (IsDisposed) return;
+
+            poseModifier = modifier;
+            ActiveInstance?.SetPoseModifier(modifier);
+        }
+
+        public override void InvalidatePose()
+        {
+            if (!IsDisposed) ActiveInstance?.InvalidatePose();
         }
 
         public override bool SetSkin(string skinName)
@@ -928,6 +961,7 @@ namespace SpriteEvo.Runtime
                 UnhookFaceEvents(faces[activeFaceIndex].Instance);
             }
 
+            poseModifier = null;
             activeFaceIndex = -1;
             primaryFaceIndex = -1;
             Exception firstError = null;
@@ -1081,6 +1115,7 @@ namespace SpriteEvo.Runtime
             next.Instance.SetPhysicsWind(physicsWind);
             next.Instance.SetPhysicsGravity(physicsGravity);
             next.Instance.SetPhysicsMixScale(physicsMixScale);
+            next.Instance.SetPoseModifier(poseModifier);
             next.Instance.ResetWorldMotion();
             next.SyncedTrackRevision = -1;
             try
@@ -1090,11 +1125,13 @@ namespace SpriteEvo.Runtime
             catch
             {
                 UnhookFaceEvents(next.Instance);
+                next.Instance.SetPoseModifier(null);
                 throw;
             }
             if (previous?.Instance != null)
             {
                 UnhookFaceEvents(previous.Instance);
+                previous.Instance.SetPoseModifier(null);
             }
 
             activeFaceIndex = targetIndex;

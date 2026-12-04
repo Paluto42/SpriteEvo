@@ -160,6 +160,16 @@ namespace SpriteEvo
         }
 
         public bool SetTrackTimeScale(int track, float timeScale) => CanControlMainThread && target.SetTrackTimeScale(track, timeScale);
+        public bool SetTrackTime(int track, float trackTime) => CanControlMainThread && target.SetTrackTime(track, trackTime);
+        public bool TryGetTrackTime(int track, out float trackTime)
+        {
+            if (!CanControlMainThread)
+            {
+                trackTime = 0f;
+                return false;
+            }
+            return target.TryGetTrackTime(track, out trackTime);
+        }
         public bool SetTrackAlpha(int track, float alpha) => CanControlMainThread && target.SetTrackAlpha(track, alpha);
         public bool ClearTrack(int track) => CanControlMainThread && target.ClearTrack(track);
 
@@ -181,6 +191,16 @@ namespace SpriteEvo
                 return false;
             }
             return target.TryGetBoneLocalTransform(boneName, out transform);
+        }
+
+        public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        {
+            if (CanControlMainThread) target.SetPoseModifier(modifier);
+        }
+
+        public void InvalidatePose()
+        {
+            if (CanControlMainThread) target.InvalidatePose();
         }
 
         public bool TriggerAction(string actionId) => CanControlMainThread && target.TriggerAction(actionId);

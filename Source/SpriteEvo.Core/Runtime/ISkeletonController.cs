@@ -162,6 +162,12 @@ namespace SpriteEvo.Runtime
 
         bool SetTrackTimeScale(int track, float timeScale);
 
+        /// <summary>设置指定轨道当前播放条目的轨道时间（秒）。</summary>
+        bool SetTrackTime(int track, float trackTime);
+
+        /// <summary>查询指定轨道当前播放条目的轨道时间（秒）。</summary>
+        bool TryGetTrackTime(int track, out float trackTime);
+
         bool SetTrackAlpha(int track, float alpha);
 
         bool ClearTrack(int track);
@@ -171,6 +177,12 @@ namespace SpriteEvo.Runtime
 
         /// <summary>查询指定骨骼在骨架局部空间中的完整姿态（位置、旋转、缩放与二维仿射矩阵）。</summary>
         bool TryGetBoneLocalTransform(string boneName, out SkeletonBoneTransform transform);
+
+        /// <summary>注册单帧基础姿态解算完成后的自定义姿态回调（仅作用于当前实例；传入 null 清除）。</summary>
+        void SetPoseModifier(Action<ISkeletonPoseContext> modifier);
+
+        /// <summary>标记当前骨骼姿态为脏，强制在下次几何构建或骨骼查询前重新解算基础姿态与后处理回调。</summary>
+        void InvalidatePose();
 
         bool TriggerAction(string actionId) => false;
 

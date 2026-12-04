@@ -12,6 +12,7 @@ namespace SpriteEvo
         internal Action<int, string> completedHandlers;
         internal Action<int, string> eventHandlers;
         internal Action<SkeletonEventData> eventDataHandlers;
+        internal Action<ISkeletonPoseContext> poseModifier;
 
         internal bool loadedVariantExplicit;
         internal bool loadedSkinExplicit;
@@ -215,6 +216,51 @@ namespace SpriteEvo
 
             SkeletonAnimatorBase animator = ensureAnimator();
             return animator != null && animator.SetTrackTimeScale(track, timeScale);
+        }
+
+        internal bool SetTrackTime(int track, float trackTime)
+        {
+            if (!UnityData.IsInMainThread || track < 0 || !float.IsFinite(trackTime) || trackTime < 0f) return false;
+
+            SkeletonAnimatorBase animator = ensureAnimator();
+            return animator != null && animator.SetTrackTime(track, trackTime);
+        }
+
+        internal bool TryGetTrackTime(int track, SkeletonAnimatorBase liveAnimator, out float trackTime)
+        {
+            trackTime = 0f;
+            if (!UnityData.IsInMainThread || track < 0) return false;
+
+            if (liveAnimator != null && !liveAnimator.IsDisposed) return liveAnimator.TryGetTrackTime(track, out trackTime);
+            if (skeletonExplicitlyCleared || activeSkeletonDef == null) return false;
+
+            if (TryFindSavedCurrentEntry(track, out TrackEntry saved))
+            {
+                trackTime = saved.trackTime;
+                return true;
+            }
+            return false;
+        }
+
+        internal void SetPoseModifier(Action<ISkeletonPoseContext> modifier, SkeletonAnimatorBase liveAnimator)
+        {
+            if (!UnityData.IsInMainThread) return;
+
+            poseModifier = modifier;
+            if (liveAnimator != null && !liveAnimator.IsDisposed)
+            {
+                liveAnimator.SetPoseModifier(modifier);
+            }
+        }
+
+        internal void InvalidatePose(SkeletonAnimatorBase liveAnimator)
+        {
+            if (!UnityData.IsInMainThread) return;
+
+            if (liveAnimator != null && !liveAnimator.IsDisposed)
+            {
+                liveAnimator.InvalidatePose();
+            }
         }
 
         internal bool SetTrackAlpha(int track, float alpha)
@@ -715,6 +761,11 @@ namespace SpriteEvo
                         animator.SetSlotColor(pair.Key, pair.Value);
                     }
                 }
+            }
+
+            if (poseModifier != null)
+            {
+                animator.SetPoseModifier(poseModifier);
             }
 
             bool trackZeroPresent = false;

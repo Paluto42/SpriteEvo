@@ -101,10 +101,10 @@ namespace SpriteEvo.Behaviors
 
             if (globalProviders.Count > 0)
             {
-                Func<BehaviorContext, SkeletonBehavior>[] providersSnapshot = globalProviders.ToArray();
-                for (int index = 0; index < providersSnapshot.Length; index++)
+                Func<BehaviorContext, SkeletonBehavior>[] providersCopy = globalProviders.ToArray();
+                for (int index = 0; index < providersCopy.Length; index++)
                 {
-                    Func<BehaviorContext, SkeletonBehavior> provider = providersSnapshot[index];
+                    Func<BehaviorContext, SkeletonBehavior> provider = providersCopy[index];
                     try
                     {
                         // 此时尚未绑定行为；异步任务须在 OnAttach 中启动。

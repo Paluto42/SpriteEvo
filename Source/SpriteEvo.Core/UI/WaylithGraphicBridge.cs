@@ -33,6 +33,8 @@ namespace SpriteEvo.UI
         static byte[] straightFragSpirv;
         static byte[] premultiplyFragSpirv;
 
+        internal static bool IsBackendAvailable => !backendBridgeFailed;
+
         // RW 1.7 (Waylith) 暂未提供自定义 IMGUI 材质提交与纹理句柄解析的公开接口
         // 经 Publicizer 直接访问并禁用内联
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -77,6 +79,12 @@ namespace SpriteEvo.UI
         internal static void DrawInstance(ISkeletonInstance instance, Color32 skeletonColor, in Rect guiRect, in Vector2 localOrigin, in Vector2 localScale,
             Color tint, bool clipToRect, float grayscale)
         {
+            DrawInstance<object>(instance, skeletonColor, in guiRect, in localOrigin, in localScale, tint, clipToRect, grayscale, null, null);
+        }
+
+        internal static void DrawInstance<T>(ISkeletonInstance instance, Color32 skeletonColor, in Rect guiRect, in Vector2 localOrigin, in Vector2 localScale,
+            Color tint, bool clipToRect, float grayscale, T materialState, ResolveGraphicMaterial<T> resolveMaterial)
+        {
             if (backendBridgeFailed) return;
 
             ImGuiGuiBackend backend;
@@ -104,6 +112,16 @@ namespace SpriteEvo.UI
             MaterialUniformBytes defaultUniforms = clampedGrayscale > 0.0001f
                 ? CreateUniforms(clampedGrayscale, default, false)
                 : whiteUniforms;
+
+            Vector2 deviceMin = default;
+            Vector2 deviceMax = default;
+            if (resolveMaterial != null)
+            {
+                Vector2 corner0 = backend.GuiToDevicePoint(new Vector2(guiRect.xMin, guiRect.yMin));
+                Vector2 corner1 = backend.GuiToDevicePoint(new Vector2(guiRect.xMax, guiRect.yMax));
+                deviceMin = new Vector2(Mathf.Min(corner0.x, corner1.x), Mathf.Min(corner0.y, corner1.y));
+                deviceMax = new Vector2(Mathf.Max(corner0.x, corner1.x), Mathf.Max(corner0.y, corner1.y));
+            }
 
             Color baseTint = (Color)skeletonColor * instance.Color * tint;
             Color premultipliedTint = SkeletonColorMath.Premultiply(in baseTint);
@@ -153,9 +171,10 @@ namespace SpriteEvo.UI
                     uint vertexLimit = (uint)vertexCount;
                     bool hasDarkList = darkColors != null && darkColors.Count >= vertexCount;
 
-                    WaylithShader cachedSegShader = null;
+                    WaylithShader cachedFallbackShader = null;
+                    bool fallbackShaderResolved = false;
                     ImTextureRef cachedFallbackTex = default;
-                    bool segResolved = false;
+                    bool textureResolved = false;
 
                     int offset = 0;
                     while (offset < usableIndices)
@@ -210,18 +229,54 @@ namespace SpriteEvo.UI
                             activeDark.g != tintedDark.g ||
                             activeDark.b != tintedDark.b)
                         {
-                            if (!segResolved)
+                            if (!textureResolved)
                             {
-                                segResolved = true;
+                                textureResolved = true;
                                 if (!TryResolveBackendTexture(backend, segment.Texture, out cachedFallbackTex))
                                 {
                                     break;
                                 }
-                                cachedSegShader = TryGetShader(segment.BlendMode, pma);
-                                if (cachedSegShader == null)
+                            }
+
+                            WaylithShader drawShader = null;
+                            MaterialUniformBytes uniforms = default;
+                            bool useCustom = false;
+                            if (resolveMaterial != null)
+                            {
+                                GraphicMaterialRequest request = new(
+                                    guiRect,
+                                    deviceMin,
+                                    deviceMax,
+                                    segment.BlendMode,
+                                    pma,
+                                    tintedDark,
+                                    clampedGrayscale);
+                                if (resolveMaterial(materialState, in request, out WaylithShader customShader, out MaterialUniformBytes customUniforms) &&
+                                    customShader != null)
+                                {
+                                    drawShader = customShader;
+                                    uniforms = customUniforms;
+                                    useCustom = true;
+                                }
+                            }
+
+                            if (!useCustom)
+                            {
+                                if (!fallbackShaderResolved)
+                                {
+                                    fallbackShaderResolved = true;
+                                    cachedFallbackShader = TryGetShader(segment.BlendMode, pma);
+                                }
+                                if (cachedFallbackShader == null)
                                 {
                                     break;
                                 }
+
+                                drawShader = cachedFallbackShader;
+                                bool hasDark = tintedDark.r != 0 || tintedDark.g != 0 || tintedDark.b != 0;
+                                uniforms = hasDark
+                                    ? CreateUniforms(clampedGrayscale, tintedDark, pma)
+                                    : defaultUniforms;
                             }
 
                             if (texturePushed)
@@ -230,14 +285,9 @@ namespace SpriteEvo.UI
                                 texturePushed = false;
                             }
 
-                            bool hasDark = tintedDark.r != 0 || tintedDark.g != 0 || tintedDark.b != 0;
-                            MaterialUniformBytes uniforms = hasDark
-                                ? CreateUniforms(clampedGrayscale, tintedDark, pma)
-                                : defaultUniforms;
-
                             int drawIndex = materialDraws.Count;
                             materialDraws.Add(new ImGuiMaterialDraw(
-                                cachedSegShader,
+                                drawShader,
                                 segment.Texture.CoreTexture,
                                 cachedFallbackTex._TexID.Value,
                                 uniforms,

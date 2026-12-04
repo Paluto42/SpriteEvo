@@ -81,6 +81,30 @@ internal partial class SkeletonRuntime
         return true;
     }
 
+    public bool SetTrackTime(int track, float trackTime)
+    {
+        if (disposed || track < 0 || !float.IsFinite(trackTime) || trackTime < 0f)
+        {
+            return false;
+        }
+        SpineTrackEntry current = state.GetCurrent(track);
+        if (current == null) return false;
+        current.TrackTime = trackTime;
+        current.AnimationLast = trackTime > 0f ? current.AnimationTime : -1f;
+        posePending = true;
+        return true;
+    }
+
+    public bool TryGetTrackTime(int track, out float trackTime)
+    {
+        trackTime = 0f;
+        if (disposed || track < 0) return false;
+        SpineTrackEntry current = state.GetCurrent(track);
+        if (current == null) return false;
+        trackTime = current.TrackTime;
+        return true;
+    }
+
     public bool SetTrackAlpha(int track, float alpha)
     {
         if (disposed || track < 0 || !float.IsFinite(alpha) || alpha < 0f || alpha > 1f)
@@ -195,7 +219,8 @@ internal partial class SkeletonRuntime
                     float baseDelay = previous.Loop
                         ? delay + (duration * (1 + (int)(previous.TrackTime / duration)))
                         : delay + Math.Max(duration, previous.TrackTime);
-                    entry.Delay = Math.Max(baseDelay - mixDuration.Value, 0f);
+                    // 对齐 Spine 3.8 原生 AddAnimation：不clamp到 0，保留Neg值供 Update 计算起始进度。
+                    entry.Delay = baseDelay - mixDuration.Value;
                 }
             }
         }

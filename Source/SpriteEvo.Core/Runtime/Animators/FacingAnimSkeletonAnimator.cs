@@ -413,6 +413,34 @@ namespace SpriteEvo.Runtime
             return true;
         }
 
+        public override bool SetTrackTime(int track, float trackTime)
+        {
+            if (IsDisposed || instance == null || !instance.SetTrackTime(track, trackTime)) return false;
+
+            trackSyncRevision++;
+            return true;
+        }
+
+        public override bool TryGetTrackTime(int track, out float trackTime)
+        {
+            if (IsDisposed || instance == null)
+            {
+                trackTime = 0f;
+                return false;
+            }
+            return instance.TryGetTrackTime(track, out trackTime);
+        }
+
+        public override void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        {
+            if (!IsDisposed && instance != null) instance.SetPoseModifier(modifier);
+        }
+
+        public override void InvalidatePose()
+        {
+            if (!IsDisposed && instance != null) instance.InvalidatePose();
+        }
+
         public override bool SetTrackAlpha(int track, float alpha)
         {
             if (IsDisposed || instance == null || !instance.SetTrackAlpha(track, alpha)) return false;

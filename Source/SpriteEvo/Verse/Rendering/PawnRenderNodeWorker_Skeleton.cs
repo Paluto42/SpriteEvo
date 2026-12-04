@@ -11,7 +11,10 @@ namespace SpriteEvo
     {
         public override bool CanDrawNow(PawnRenderNode node, PawnDrawParms parms)
         {
-            return node is PawnRenderNode_Skeleton spine && spine.Animator != null && base.CanDrawNow(node, parms);
+            if (node is not PawnRenderNode_Skeleton spine || spine.Animator == null) return false;
+            if (IsInBed(parms) && !ShouldDrawInBed(spine, parms)) return false;
+
+            return base.CanDrawNow(node, parms);
         }
 
         public override void AppendDrawRequests(PawnRenderNode node, PawnDrawParms parms, List<PawnGraphicDrawRequest> requests)
@@ -82,16 +85,11 @@ namespace SpriteEvo
         public override Vector3 OffsetFor(PawnRenderNode node, PawnDrawParms parms, out Vector3 pivot)
         {
             Vector3 offset = base.OffsetFor(node, parms, out pivot);
-            if (node.Props is PawnRenderNodeProperties_Skeleton properties)
+            if (node is PawnRenderNode_Skeleton spine)
             {
-                Vector3 resolvedOffset = !properties.hasDrawOffsetOverride && properties.facingDraw != null
-                    ? properties.facingDraw.ResolveOffset(parms.facing, properties.drawOffset)
-                    : properties.drawOffset;
-                if (parms.Portrait && properties.portraitOffset != Vector3.zero)
-                {
-                    resolvedOffset += properties.portraitOffset;
-                }
-                Vector3 extraOffset = properties.ignoreBodyRotation
+                Rot4 drawFacing = ResolveDrawFacing(spine, parms);
+                Vector3 resolvedOffset = ResolveDrawOffset(spine, parms, drawFacing);
+                Vector3 extraOffset = ShouldIgnoreBodyRotation(spine, parms)
                     ? GetInverseRootRotation(parms) * resolvedOffset
                     : resolvedOffset;
                 offset += extraOffset;
@@ -101,47 +99,41 @@ namespace SpriteEvo
 
         public override Quaternion RotationFor(PawnRenderNode node, PawnDrawParms parms)
         {
-            if (node.Props is PawnRenderNodeProperties_Skeleton properties && properties.ignoreBodyRotation)
+            if (node is not PawnRenderNode_Skeleton spine) return base.RotationFor(node, parms);
+
+            float extraAngle = ResolveDrawAngle(spine, parms);
+            Quaternion extraRotation = Mathf.Abs(extraAngle) > 0.0001f
+                ? Quaternion.AngleAxis(extraAngle, Vector3.up)
+                : Quaternion.identity;
+
+            if (ShouldIgnoreBodyRotation(spine, parms))
             {
-                return GetInverseRootRotation(parms);
+                return GetInverseRootRotation(parms) * extraRotation;
             }
-            return base.RotationFor(node, parms);
+            return base.RotationFor(node, parms) * extraRotation;
         }
 
         public override Vector3 ScaleFor(PawnRenderNode node, PawnDrawParms parms)
         {
             Vector3 scale = base.ScaleFor(node, parms);
-            if (node.Props is PawnRenderNodeProperties_Skeleton properties &&
-                !properties.hasDrawScaleOverride &&
-                properties.facingDraw != null &&
-                properties.facingDraw.TryResolveDrawSize(parms.facing, out Vector2 facingSize))
-            {
-                if (properties.drawSize.x > 0.0001f)
-                {
-                    scale.x *= facingSize.x / properties.drawSize.x;
-                }
-                if (properties.drawSize.y > 0.0001f)
-                {
-                    scale.z *= facingSize.y / properties.drawSize.y;
-                }
-            }
             if (node is PawnRenderNode_Skeleton spine)
             {
-                // 肖像绘制遵循原版固定正面语义，不继承地图 KeepHorizontal 的最后东西朝向记忆。
-                bool flipX;
-                if (parms.Portrait && node.Props is PawnRenderNodeProperties_Skeleton portraitProps && portraitProps.portraitFlipX.HasValue)
+                Rot4 drawFacing = ResolveDrawFacing(spine, parms);
+                if (node.Props is PawnRenderNodeProperties_Skeleton properties &&
+                    !properties.hasDrawScaleOverride &&
+                    properties.facingDraw != null &&
+                    properties.facingDraw.TryResolveDrawSize(drawFacing, out Vector2 facingSize))
                 {
-                    flipX = portraitProps.portraitFlipX.Value;
+                    if (properties.drawSize.x > 0.0001f)
+                    {
+                        scale.x *= facingSize.x / properties.drawSize.x;
+                    }
+                    if (properties.drawSize.y > 0.0001f)
+                    {
+                        scale.z *= facingSize.y / properties.drawSize.y;
+                    }
                 }
-                else
-                {
-                    flipX = spine.Comp.GetEffectiveFlipX(parms.facing, !parms.Portrait);
-                }
-                if (parms.flipHead && node.Props?.parentTagDef == PawnRenderNodeTagDefOf.Head)
-                {
-                    flipX = !flipX;
-                }
-                if (flipX)
+                if (ResolveFlipX(spine, parms, drawFacing))
                 {
                     scale.x *= -1f;
                 }
@@ -155,6 +147,139 @@ namespace SpriteEvo
             {
                 PawnDrawCommitScope.PopMaterialColor(parms.pawn, spine);
             }
+        }
+
+        // 解析角色卧床时是否绘制骨骼；返回 false 时由 SpriteEvo 自动放行原版节点（如盖被床露出原版头）。
+        protected virtual bool ShouldDrawInBed(PawnRenderNode_Skeleton node, PawnDrawParms parms)
+        {
+            if (node.Props is not PawnRenderNodeProperties_Skeleton properties || !properties.hideInCoveredBed) return true;
+
+            bool showBody = parms.pawn?.mindState?.duty?.def?.drawBodyOverride
+                ?? parms.bed?.def?.building?.bed_showSleeperBody
+                ?? true;
+            return showBody;
+        }
+
+        // 解析最终绘制与动画朝向（可由工作线程 ParallelPreDraw 调用，实现须无状态且只读）
+        // 可重载以按床朝向或睡姿自定义朝向。
+        public virtual Rot4 ResolveDrawFacing(PawnRenderNode_Skeleton node, PawnDrawParms parms)
+        {
+            if (IsInBed(parms) && node.Props is PawnRenderNodeProperties_Skeleton properties)
+            {
+                BedDrawTransform bedOverride = ResolveBedDraw(properties, parms);
+                if (bedOverride?.facing is { IsValid: true } overrideFacing) return overrideFacing;
+                if (properties.bedFacing is { IsValid: true } bedFacing) return bedFacing;
+            }
+            return parms.facing;
+        }
+
+        // 解析本次绘制是否忽略宿主身体旋转（如卧床/倒地角度）；
+        // 支持按床铺与四向床铺朝向单独重载。
+        protected virtual bool ShouldIgnoreBodyRotation(PawnRenderNode_Skeleton node, PawnDrawParms parms)
+        {
+            if (node.Props is not PawnRenderNodeProperties_Skeleton properties) return false;
+
+            if (IsInBed(parms))
+            {
+                BedDrawTransform bedOverride = ResolveBedDraw(properties, parms);
+                if (bedOverride?.ignoreRotation.HasValue == true) return bedOverride.ignoreRotation.Value;
+                if (properties.ignoreBedRotation.HasValue) return properties.ignoreBedRotation.Value;
+            }
+            return properties.ignoreBodyRotation;
+        }
+
+        // 解析本次绘制附加的骨骼旋转角度（度，绕 Y 轴顺时针）；
+        // 卧床时优先读取 bedDraw 对应床向覆写，其次回退 bedAngle；子类可重载以按睡姿或当前动画自定义旋转角。
+        protected virtual float ResolveDrawAngle(PawnRenderNode_Skeleton node, PawnDrawParms parms)
+        {
+            if (!IsInBed(parms) || node.Props is not PawnRenderNodeProperties_Skeleton properties) return 0f;
+
+            BedDrawTransform bedOverride = ResolveBedDraw(properties, parms);
+            return bedOverride?.angle ?? properties.bedAngle;
+        }
+
+        // 解析本次绘制附加的骨骼偏移（含朝向覆写、肖像偏移与床铺偏移）。
+        protected virtual Vector3 ResolveDrawOffset(PawnRenderNode_Skeleton node, PawnDrawParms parms, Rot4 drawFacing)
+        {
+            if (node.Props is not PawnRenderNodeProperties_Skeleton properties) return Vector3.zero;
+
+            Vector3 resolvedOffset = !properties.hasDrawOffsetOverride && properties.facingDraw != null
+                ? properties.facingDraw.ResolveOffset(drawFacing, properties.drawOffset)
+                : properties.drawOffset;
+            if (parms.Portrait && properties.portraitOffset != Vector3.zero)
+            {
+                resolvedOffset += properties.portraitOffset;
+            }
+            else if (IsInBed(parms))
+            {
+                BedDrawTransform bedOverride = ResolveBedDraw(properties, parms);
+                Vector3 effectiveBedOffset = bedOverride?.offset ?? properties.bedOffset;
+                if (effectiveBedOffset != Vector3.zero)
+                {
+                    resolvedOffset += effectiveBedOffset;
+                }
+            }
+            return resolvedOffset;
+        }
+
+        // 解析本次绘制是否水平镜像
+        // 可重载以按床朝向或睡姿锁定左右翻转。
+        protected virtual bool ResolveFlipX(PawnRenderNode_Skeleton node, PawnDrawParms parms, Rot4 drawFacing)
+        {
+            bool flipX;
+            PawnRenderNodeProperties_Skeleton properties = node.Props as PawnRenderNodeProperties_Skeleton;
+            if (parms.Portrait && properties != null && properties.portraitFlipX.HasValue)
+            {
+                flipX = properties.portraitFlipX.Value;
+            }
+            else if (IsInBed(parms) && properties != null)
+            {
+                BedDrawTransform bedOverride = ResolveBedDraw(properties, parms);
+                if ((bedOverride?.flipX ?? properties.bedFlipX) is bool forcedBedFlip)
+                {
+                    flipX = forcedBedFlip;
+                }
+                else
+                {
+                    // 卧床且指定了固定床位朝向时，直接按解析后的朝向计算翻转，避免沿用入床前的行走朝向记忆。
+                    bool hasFixedBedFacing = bedOverride?.facing is { IsValid: true } || properties.bedFacing is { IsValid: true };
+                    flipX = node.Comp.GetEffectiveFlipX(drawFacing, !hasFixedBedFacing);
+                }
+            }
+            else
+            {
+                flipX = node.Comp.GetEffectiveFlipX(drawFacing, !parms.Portrait);
+            }
+            if (parms.flipHead && node.Props?.parentTagDef == PawnRenderNodeTagDefOf.Head)
+            {
+                flipX = !flipX;
+            }
+            return flipX;
+        }
+
+        static BedDrawTransform ResolveBedDraw(PawnRenderNodeProperties_Skeleton properties, PawnDrawParms parms)
+        {
+            if (properties?.bedDraw == null || parms.bed == null) return null;
+            return properties.bedDraw.Resolve(parms.bed.Rotation);
+        }
+
+        internal static bool IsInBed(PawnDrawParms parms)
+        {
+            return !parms.Portrait && parms.bed != null && parms.posture.InBed();
+        }
+
+        // 供 worldMotion 与绘制路径复用同一套朝向、翻转、忽略旋转和附加角度解析。
+        internal void ResolveWorldMotionTransform(
+            PawnRenderNode_Skeleton node,
+            PawnDrawParms parms,
+            Rot4 drawFacing,
+            out bool flipX,
+            out bool ignoreRotation,
+            out float drawAngle)
+        {
+            flipX = ResolveFlipX(node, parms, drawFacing);
+            ignoreRotation = ShouldIgnoreBodyRotation(node, parms);
+            drawAngle = ResolveDrawAngle(node, parms);
         }
 
         protected virtual Color GetTintColor(PawnRenderNode_Skeleton node, PawnDrawParms parms)

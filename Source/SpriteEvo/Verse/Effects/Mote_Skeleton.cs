@@ -347,6 +347,19 @@ namespace SpriteEvo
         public bool SetTrackTimeScale(int track, float timeScale) =>
             CanControlMainThread && animator.SetTrackTimeScale(track, timeScale);
 
+        public bool SetTrackTime(int track, float trackTime) =>
+            CanControlMainThread && animator.SetTrackTime(track, trackTime);
+
+        public bool TryGetTrackTime(int track, out float trackTime)
+        {
+            if (!CanControlMainThread)
+            {
+                trackTime = 0f;
+                return false;
+            }
+            return animator.TryGetTrackTime(track, out trackTime);
+        }
+
         public bool SetTrackAlpha(int track, float alpha) =>
             CanControlMainThread && animator.SetTrackAlpha(track, alpha);
 
@@ -361,6 +374,16 @@ namespace SpriteEvo
                 return false;
             }
             return animator.TryGetBoneLocalPosition(boneName, out position);
+        }
+
+        public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        {
+            if (CanControlMainThread) animator.SetPoseModifier(modifier);
+        }
+
+        public void InvalidatePose()
+        {
+            if (CanControlMainThread) animator.InvalidatePose();
         }
 
         public bool TryGetBoneLocalTransform(string boneName, out SkeletonBoneTransform transform)

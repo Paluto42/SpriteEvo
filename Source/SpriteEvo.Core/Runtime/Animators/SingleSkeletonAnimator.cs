@@ -1,6 +1,7 @@
 using SpriteEvo.Assets;
 using SpriteEvo.Profiler;
 using SpriteEvo.Rendering;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -271,6 +272,21 @@ namespace SpriteEvo.Runtime
             return !IsDisposed && instance != null && instance.SetTrackTimeScale(track, timeScale);
         }
 
+        public override bool SetTrackTime(int track, float trackTime)
+        {
+            return !IsDisposed && instance != null && instance.SetTrackTime(track, trackTime);
+        }
+
+        public override bool TryGetTrackTime(int track, out float trackTime)
+        {
+            if (IsDisposed || instance == null)
+            {
+                trackTime = 0f;
+                return false;
+            }
+            return instance.TryGetTrackTime(track, out trackTime);
+        }
+
         public override bool SetTrackAlpha(int track, float alpha)
         {
             return !IsDisposed && instance != null && instance.SetTrackAlpha(track, alpha);
@@ -290,6 +306,16 @@ namespace SpriteEvo.Runtime
             }
 
             return instance.TryGetBoneLocalTransform(boneName, out transform);
+        }
+
+        public override void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        {
+            if (!IsDisposed && instance != null) instance.SetPoseModifier(modifier);
+        }
+
+        public override void InvalidatePose()
+        {
+            if (!IsDisposed && instance != null) instance.InvalidatePose();
         }
 
         public override bool SetSkin(string skinName)

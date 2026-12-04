@@ -191,7 +191,8 @@ namespace SpriteEvo.Assets
 
         public void Clear()
         {
-            if (!UnityData.IsInMainThread) throw new InvalidOperationException("Clearing the asset service requires the main thread.");
+            if (!UnityData.IsInMainThread)
+                throw new InvalidOperationException("Clearing the asset service requires the main thread.");
             preloader.Clear();
             assetPool.Clear();
         }
