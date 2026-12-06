@@ -69,7 +69,7 @@ namespace SpriteEvo.Pooling
             if (key == null || value == null) return;
 
             RemoveReplaced(key, value);
-            TValue evicted = null;
+            List<TValue> evictedBatch = null;
             if (entries.TryGetValue(key, out TValue previous) && !ReferenceEquals(previous, value))
             {
                 bool inUse = IsEntryInUse(key, previous);
@@ -85,12 +85,14 @@ namespace SpriteEvo.Pooling
                 }
                 else
                 {
-                    evicted = previous;
+                    evictedBatch ??= [];
+                    evictedBatch.Add(previous);
                 }
             }
             entries[key] = value;
 
-            if (active)
+            bool effectiveActive = active || (isInUse != null && isInUse(value));
+            if (effectiveActive)
             {
                 RemoveIdleNode(key);
             }
@@ -98,9 +100,10 @@ namespace SpriteEvo.Pooling
             {
                 TouchIdle(key);
                 // 刚加载完成的句柄可能马上被调用方 Retain，不在此处自淘汰；待归还闲置或缩容时释放。
-                TrimInternal(key, true);
+                CollectTrimEvictions(key, true, ref evictedBatch);
             }
-            if (evicted != null) onEvict?.Invoke(evicted);
+
+            InvokeEvictions(evictedBatch);
         }
 
         public void MarkActive(TKey key, TValue value)
@@ -119,9 +122,21 @@ namespace SpriteEvo.Pooling
 
             if (!entries.TryGetValue(key, out TValue current) || !ReferenceEquals(current, value))
             {
-                if (!RemoveReplaced(key, value)) throw new InvalidOperationException($"Value does not belong to pool key '{key}'.");
-                onEvict?.Invoke(value);
+                if (!replaced.TryGetValue(key, out HashSet<TValue> retired) || !retired.Contains(value))
+                {
+                    throw new InvalidOperationException($"Value does not belong to pool key '{key}'.");
+                }
+                if (isInUse != null && isInUse(value)) return;
 
+                RemoveReplaced(key, value);
+                onEvict?.Invoke(value);
+                return;
+            }
+
+            // 实际仍被占用时不写入闲置链表，确保主动卸载与容量淘汰遵循同一套活跃检查。
+            if (isInUse != null && isInUse(value))
+            {
+                RemoveIdleNode(key);
                 return;
             }
 
@@ -131,16 +146,57 @@ namespace SpriteEvo.Pooling
 
         public void Trim()
         {
-            TrimInternal(default, false);
+            List<TValue> evictedBatch = null;
+            CollectTrimEvictions(default, false, ref evictedBatch);
+            InvokeEvictions(evictedBatch);
+        }
+
+        // 热重载 Def / 着色器时令全部池中条目失效：闲置项立即淘汰，活跃项转入 retired 待最后一个引用归还后自动释放。
+        public void InvalidateAll()
+        {
+            List<TValue> evictedBatch = null;
+            List<KeyValuePair<TKey, TValue>> snapshot = [.. entries];
+            entries.Clear();
+            idleOrder.Clear();
+            idleNodes.Clear();
+
+            for (int index = 0; index < snapshot.Count; index++)
+            {
+                TKey key = snapshot[index].Key;
+                TValue value = snapshot[index].Value;
+                if (isInUse != null && isInUse(value))
+                {
+                    if (!replaced.TryGetValue(key, out HashSet<TValue> retired))
+                    {
+                        retired = new(ReferenceEqualityComparer.Instance);
+                        replaced.Add(key, retired);
+                    }
+                    retired.Add(value);
+                }
+                else
+                {
+                    evictedBatch ??= [];
+                    evictedBatch.Add(value);
+                }
+            }
+
+            InvokeEvictions(evictedBatch);
         }
 
         public void ForEachValue(Action<TValue> visitor)
         {
-            if (visitor == null || entries.Count == 0) return;
+            if (visitor == null) return;
 
             foreach (TValue value in entries.Values)
             {
                 visitor(value);
+            }
+            foreach (HashSet<TValue> retired in replaced.Values)
+            {
+                foreach (TValue value in retired)
+                {
+                    visitor(value);
+                }
             }
         }
 
@@ -158,18 +214,29 @@ namespace SpriteEvo.Pooling
 
         public void Clear()
         {
-            List<TKey> removable = [];
+            List<TKey> removable = null;
             foreach (KeyValuePair<TKey, TValue> pair in entries)
             {
                 if (IsEntryInUse(pair.Key, pair.Value)) continue;
 
+                removable ??= [];
                 removable.Add(pair.Key);
             }
+            if (removable == null) return;
 
+            List<TValue> evictedBatch = null;
             for (int index = 0; index < removable.Count; index++)
             {
-                TryRemoveIfIdle(removable[index]);
+                TKey key = removable[index];
+                if (!entries.TryGetValue(key, out TValue current) || IsEntryInUse(key, current)) continue;
+
+                RemoveIdleNode(key);
+                entries.Remove(key);
+                evictedBatch ??= [];
+                evictedBatch.Add(current);
             }
+
+            InvokeEvictions(evictedBatch);
         }
 
         bool IsEntryInUse(TKey key, TValue value)
@@ -177,7 +244,7 @@ namespace SpriteEvo.Pooling
             return isInUse != null ? isInUse(value) : !idleNodes.ContainsKey(key);
         }
 
-        void TrimInternal(TKey protectedKey, bool hasProtectedKey)
+        void CollectTrimEvictions(TKey protectedKey, bool hasProtectedKey, ref List<TValue> evictedBatch)
         {
             while (idleOrder.Count > maxIdle)
             {
@@ -191,11 +258,36 @@ namespace SpriteEvo.Pooling
                 TKey candidateKey = candidate.Value;
                 idleOrder.Remove(candidate);
                 idleNodes.Remove(candidateKey);
-                if (entries.Remove(candidateKey, out TValue evicted) && onEvict != null)
+                if (!entries.TryGetValue(candidateKey, out TValue value)) continue;
+                if (isInUse != null && isInUse(value)) continue;
+
+                entries.Remove(candidateKey);
+                evictedBatch ??= [];
+                evictedBatch.Add(value);
+            }
+        }
+
+        void InvokeEvictions(List<TValue> evictedBatch)
+        {
+            if (evictedBatch == null || onEvict == null) return;
+
+            List<Exception> errors = null;
+            for (int index = 0; index < evictedBatch.Count; index++)
+            {
+                try
                 {
-                    onEvict(evicted);
+                    onEvict(evictedBatch[index]);
+                }
+                catch (Exception exception)
+                {
+                    errors ??= [];
+                    errors.Add(exception);
                 }
             }
+
+            if (errors == null) return;
+            if (errors.Count == 1) throw errors[0];
+            throw new AggregateException(errors);
         }
 
         bool RemoveReplaced(TKey key, TValue value)

@@ -17,6 +17,7 @@ namespace SpriteEvo
         internal bool loadedVariantExplicit;
         internal bool loadedSkinExplicit;
         internal bool loadedAnimationExplicit;
+        internal bool initialVariantResolved;
         internal bool skinExplicitlySet;
         internal bool timeScaleExplicitlySet;
         internal bool skeletonExplicitlyCleared;
@@ -335,7 +336,10 @@ namespace SpriteEvo
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.SetOverlaySkin(layerKey, skinName, order)) return false;
 
-            UpsertSavedOverlaySkin(layerKey, skinName, order);
+            if (animator.LiveAppearance == null)
+            {
+                UpsertSavedOverlaySkin(layerKey, skinName, order);
+            }
             return true;
         }
 
@@ -346,7 +350,10 @@ namespace SpriteEvo
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.ClearOverlaySkin(layerKey)) return false;
 
-            RemoveSavedOverlaySkin(layerKey);
+            if (animator.LiveAppearance == null)
+            {
+                RemoveSavedOverlaySkin(layerKey);
+            }
             return true;
         }
 
@@ -390,7 +397,10 @@ namespace SpriteEvo
             if (animator == null || !animator.SetAttachment(slotName, attachmentName)) return false;
 
             RemoveSavedExternalAttachment(slotName);
-            (activeAttachments ??= [])[slotName] = attachmentName;
+            if (animator.LiveAppearance == null)
+            {
+                (activeAttachments ??= [])[slotName] = attachmentName;
+            }
             return true;
         }
 
@@ -401,7 +411,10 @@ namespace SpriteEvo
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.SetSlotColor(slotName, color)) return false;
 
-            (activeSlotColors ??= [])[slotName] = color;
+            if (animator.LiveAppearance == null)
+            {
+                (activeSlotColors ??= [])[slotName] = color;
+            }
             return true;
         }
 
@@ -412,7 +425,10 @@ namespace SpriteEvo
             SkeletonAnimatorBase animator = ensureAnimator();
             if (animator == null || !animator.ClearSlotColor(slotName)) return false;
 
-            activeSlotColors?.Remove(slotName);
+            if (animator.LiveAppearance == null)
+            {
+                activeSlotColors?.Remove(slotName);
+            }
             return true;
         }
 
@@ -470,26 +486,37 @@ namespace SpriteEvo
             loadedVariantExplicit = false;
             loadedSkinExplicit = false;
             loadedAnimationExplicit = false;
+            initialVariantResolved = false;
             skinExplicitlySet = false;
             timeScaleExplicitlySet = false;
         }
 
         internal void ResolveLoadedVariant(SpineSkeletonDef def, Thing parent, bool hadSavedEntry)
         {
-            if (def == null) return;
-            if (hadSavedEntry && (loadedVariantExplicit || !def.HasVariants)) return;
+            if (def == null)
+            {
+                initialVariantResolved = false;
+                return;
+            }
+            if (hadSavedEntry && (loadedVariantExplicit || !def.HasVariants))
+            {
+                initialVariantResolved = true;
+                return;
+            }
 
             // 此时 Pawn 的性别、基因和年龄均已读入，才能确定隐式变体。
             string resolvedVariantId = def.HasVariants ? def.SelectInitialVariant(parent)?.id : null;
             if (!hadSavedEntry)
             {
                 ResetStateFromDef(def, resolvedVariantId);
+                initialVariantResolved = true;
                 return;
             }
 
+            initialVariantResolved = true;
             if (resolvedVariantId == activeVariantId) return;
             activeVariantId = resolvedVariantId;
-            SkeletonDefaults resolvedDefaults = new(def, parent, resolvedVariantId);
+            SkeletonDefaults resolvedDefaults = SkeletonDefaults.ForVariant(def, resolvedVariantId);
             if (!loadedSkinExplicit) activeSkin = resolvedDefaults.Skin;
             if (!loadedAnimationExplicit)
             {
@@ -542,6 +569,7 @@ namespace SpriteEvo
         internal void ApplyVariantBeforeCreate(SpineSkeletonDef def, string variantId, bool preserveTracks)
         {
             activeVariantId = variantId;
+            initialVariantResolved = true;
             SkeletonDefaults defaults = SkeletonDefaults.ForVariant(def, variantId);
             if (!skinExplicitlySet)
             {
@@ -569,17 +597,25 @@ namespace SpriteEvo
             internal string skin;
             internal bool skinExplicitlySet;
             internal float timeScale;
+            internal bool timeScaleExplicitlySet;
+            internal Color color;
+            internal bool flipX;
             internal bool lastHorizontalWest;
+            internal bool targetOwnsLiveAppearance;
             internal List<SavedOverlaySkin> rejectedLayers;
             internal List<KeyValuePair<string, string>> rejectedAttachments;
             internal List<SavedExternalAttachment> rejectedExternal;
             internal List<KeyValuePair<string, Color>> rejectedColors;
 
-            internal VariantAppearance(SkeletonCompState state)
+            internal VariantAppearance(SkeletonCompState state, SkeletonAnimatorBase previousAnimator)
             {
-                skin = state.activeSkin;
-                skinExplicitlySet = state.skinExplicitlySet;
-                timeScale = state.activeTimeScale;
+                SkeletonAppearanceState live = previousAnimator?.LiveAppearance;
+                skin = previousAnimator != null && !previousAnimator.IsDisposed ? previousAnimator.CurrentSkin : state.activeSkin;
+                skinExplicitlySet = live != null ? live.BaseSkinExplicit : state.skinExplicitlySet;
+                timeScale = previousAnimator != null && !previousAnimator.IsDisposed ? previousAnimator.TimeScale : state.activeTimeScale;
+                timeScaleExplicitlySet = live != null ? live.TimeScaleExplicit : state.timeScaleExplicitlySet;
+                color = previousAnimator != null && !previousAnimator.IsDisposed ? previousAnimator.Color : state.activeColor;
+                flipX = previousAnimator != null && !previousAnimator.IsDisposed ? previousAnimator.FlipX : state.activeFlipX;
                 lastHorizontalWest = state.lastHorizontalWest;
             }
 
@@ -588,11 +624,23 @@ namespace SpriteEvo
                 state.activeSkin = skin;
                 state.skinExplicitlySet = skinExplicitlySet;
                 state.activeTimeScale = timeScale;
+                state.timeScaleExplicitlySet = timeScaleExplicitlySet;
+                state.activeColor = color;
+                state.activeFlipX = flipX;
                 state.lastHorizontalWest = lastHorizontalWest;
-                RemoveRejected(state.activeOverlaySkins, rejectedLayers);
-                RemoveRejected(state.activeAttachments, rejectedAttachments);
+                if (targetOwnsLiveAppearance)
+                {
+                    state.activeOverlaySkins?.Clear();
+                    state.activeAttachments?.Clear();
+                    state.activeSlotColors?.Clear();
+                }
+                else
+                {
+                    RemoveRejected(state.activeOverlaySkins, rejectedLayers);
+                    RemoveRejected(state.activeAttachments, rejectedAttachments);
+                    RemoveRejected(state.activeSlotColors, rejectedColors);
+                }
                 RemoveRejected(state.activeExternalAttachments, rejectedExternal);
-                RemoveRejected(state.activeSlotColors, rejectedColors);
             }
 
             static void RemoveRejected<T>(ICollection<T> original, List<T> rejected)
@@ -605,22 +653,53 @@ namespace SpriteEvo
             }
         }
 
-        // 热切换变体时按新模型骨骼拓扑过滤外观，仅迁移显式覆写的皮肤/倍速与兼容附件、槽位染色。
+        // 热切换变体时直接以当前活动动画器外观为基准按新模型骨骼拓扑过滤，仅迁移显式覆写的皮肤/倍速与兼容附件、槽位染色。
         internal void FilterAndApplyStateForVariant(
-            SkeletonAnimatorBase animator,
+            SkeletonAnimatorBase previousAnimator,
+            SkeletonAnimatorBase nextAnimator,
             VariantAppearance prepared)
         {
-            if (animator == null) return;
+            if (nextAnimator == null) return;
 
-            if (!skinExplicitlySet ||
-                string.IsNullOrEmpty(activeSkin) ||
-                (animator.CurrentSkin != activeSkin && !animator.SetSkin(activeSkin)))
+            SkeletonAppearanceState sourceLive = previousAnimator != null && !previousAnimator.IsDisposed
+                ? previousAnimator.LiveAppearance
+                : null;
+            prepared.targetOwnsLiveAppearance = nextAnimator.LiveAppearance != null;
+
+            if (!prepared.skinExplicitlySet ||
+                string.IsNullOrEmpty(prepared.skin) ||
+                (nextAnimator.CurrentSkin != prepared.skin && !nextAnimator.SetSkin(prepared.skin)))
             {
-                prepared.skin = animator.CurrentSkin;
+                prepared.skin = nextAnimator.CurrentSkin;
                 prepared.skinExplicitlySet = false;
             }
 
-            if (activeOverlaySkins != null && activeOverlaySkins.Count > 0)
+            if (sourceLive != null)
+            {
+                IReadOnlyList<OverlaySkinLayer> liveLayers = sourceLive.OverlaySkinLayers;
+                for (int index = 0; index < liveLayers.Count; index++)
+                {
+                    OverlaySkinLayer layer = liveLayers[index];
+                    if (!string.IsNullOrEmpty(layer.Key) && !string.IsNullOrEmpty(layer.Skin))
+                    {
+                        nextAnimator.SetOverlaySkin(layer.Key, layer.Skin, layer.Order);
+                    }
+                }
+            }
+            else if (previousAnimator != null && !previousAnimator.IsDisposed)
+            {
+                List<OverlaySkinLayer> liveLayers = [];
+                previousAnimator.GetOverlaySkinLayers(liveLayers);
+                for (int index = 0; index < liveLayers.Count; index++)
+                {
+                    OverlaySkinLayer layer = liveLayers[index];
+                    if (!string.IsNullOrEmpty(layer.Key) && !string.IsNullOrEmpty(layer.Skin))
+                    {
+                        nextAnimator.SetOverlaySkin(layer.Key, layer.Skin, layer.Order);
+                    }
+                }
+            }
+            else if (activeOverlaySkins != null && activeOverlaySkins.Count > 0)
             {
                 for (int index = activeOverlaySkins.Count - 1; index >= 0; index--)
                 {
@@ -628,46 +707,63 @@ namespace SpriteEvo
                     if (entry == null ||
                         string.IsNullOrEmpty(entry.key) ||
                         string.IsNullOrEmpty(entry.skin) ||
-                        !animator.SetOverlaySkin(entry.key, entry.skin, entry.order))
+                        !nextAnimator.SetOverlaySkin(entry.key, entry.skin, entry.order))
                     {
                         (prepared.rejectedLayers ??= []).Add(entry);
                     }
                 }
             }
 
-            if (timeScaleExplicitlySet)
+            if (prepared.timeScaleExplicitlySet)
             {
-                if (Math.Abs(animator.TimeScale - activeTimeScale) > 0.0001f)
+                if (Math.Abs(nextAnimator.TimeScale - prepared.timeScale) > 0.0001f)
                 {
-                    animator.SetTimeScale(activeTimeScale);
+                    nextAnimator.SetTimeScale(prepared.timeScale);
                 }
             }
             else
             {
-                prepared.timeScale = animator.TimeScale;
+                prepared.timeScale = nextAnimator.TimeScale;
             }
 
-            animator.SetFlipX(activeFlipX);
-            animator.SetColor(activeColor);
+            nextAnimator.SetFlipX(prepared.flipX);
+            nextAnimator.SetColor(prepared.color);
 
-            if (activeAttachments != null && activeAttachments.Count > 0)
+            if (sourceLive != null)
+            {
+                foreach (KeyValuePair<string, string> pair in sourceLive.AttachmentOverrides)
+                {
+                    nextAnimator.SetAttachment(pair.Key, pair.Value);
+                }
+            }
+            else if (activeAttachments != null && activeAttachments.Count > 0)
             {
                 foreach (KeyValuePair<string, string> pair in activeAttachments)
                 {
-                    if (!animator.SetAttachment(pair.Key, pair.Value))
+                    if (!nextAnimator.SetAttachment(pair.Key, pair.Value))
                     {
                         (prepared.rejectedAttachments ??= []).Add(pair);
                     }
                 }
             }
 
-            ApplySavedExternalAttachmentsForVariant(animator, prepared);
+            ApplySavedExternalAttachmentsForVariant(previousAnimator, nextAnimator, prepared);
 
-            if (activeSlotColors != null && activeSlotColors.Count > 0)
+            if (sourceLive != null)
+            {
+                foreach (KeyValuePair<string, Color?> pair in sourceLive.SlotColorOverrides)
+                {
+                    if (pair.Value.HasValue && SkeletonHostUtil.IsFiniteColor(pair.Value.Value))
+                    {
+                        nextAnimator.SetSlotColor(pair.Key, pair.Value.Value);
+                    }
+                }
+            }
+            else if (activeSlotColors != null && activeSlotColors.Count > 0)
             {
                 foreach (KeyValuePair<string, Color> pair in activeSlotColors)
                 {
-                    if (!SkeletonHostUtil.IsFiniteColor(pair.Value) || !animator.SetSlotColor(pair.Key, pair.Value))
+                    if (!SkeletonHostUtil.IsFiniteColor(pair.Value) || !nextAnimator.SetSlotColor(pair.Key, pair.Value))
                     {
                         (prepared.rejectedColors ??= []).Add(pair);
                     }
@@ -676,8 +772,10 @@ namespace SpriteEvo
 
             if (poseModifier != null)
             {
-                animator.SetPoseModifier(poseModifier);
+                nextAnimator.SetPoseModifier(poseModifier);
             }
+
+            nextAnimator.SyncExplicitAppearanceFlags(prepared.skinExplicitlySet, prepared.timeScaleExplicitlySet);
         }
 
         internal static void MigrateTracks(SkeletonAnimatorBase source, SkeletonAnimatorBase target, SkeletonDefBase def, string variantId)
@@ -687,6 +785,7 @@ namespace SpriteEvo
             List<int> tracks = [];
             List<TrackEntry> readBuffer = [];
             List<TrackEntry> resolvedBuffer = [];
+            bool primaryTrackRestored = false;
             source.GetActiveTrackIndices(tracks);
             for (int cursor = 0; cursor < tracks.Count; cursor++)
             {
@@ -695,6 +794,20 @@ namespace SpriteEvo
                 resolvedBuffer.Clear();
                 source.ReadTrack(track, readBuffer);
                 if (readBuffer.Count == 0) continue;
+
+                // 0 号主轨先选定目标面，确保后续 HasAnimation / TryGetAnimationDuration / RestoreTrack 命中同一面实例。
+                if (track == 0)
+                {
+                    for (int index = 0; index < readBuffer.Count; index++)
+                    {
+                        TrackEntry candidate = readBuffer[index];
+                        if (candidate != null && candidate.part == TrackPart.Current)
+                        {
+                            target.PreparePrimaryTrackFace(candidate.animation);
+                            break;
+                        }
+                    }
+                }
 
                 bool hasCurrent = SkeletonAnimatorBase.NormalizeTrackEntries(
                     readBuffer,
@@ -706,16 +819,14 @@ namespace SpriteEvo
                     true,
                     out _);
 
-                if (hasCurrent)
+                if (hasCurrent && target.RestoreTrack(track, resolvedBuffer, true) && track == 0)
                 {
-                    if (!target.RestoreTrack(track, resolvedBuffer, true))
-                    {
-                        throw new InvalidOperationException($"Backend rejected the migrated entries for track {track}.");
-                    }
+                    primaryTrackRestored = true;
                 }
             }
 
-            if (string.IsNullOrEmpty(target.GetAnimation(0)))
+            // 仅在 0 号主轨未成功迁移时才回退默认待机，不覆盖已恢复的显式空动画与后续排队动作。
+            if (!primaryTrackRestored)
             {
                 SkeletonDefaults defaults = SkeletonDefaults.ForVariant(def, variantId);
                 target.SetAnimation(0, defaults.Animation, defaults.Loop);
@@ -780,6 +891,15 @@ namespace SpriteEvo
             if (poseModifier != null)
             {
                 animator.SetPoseModifier(poseModifier);
+            }
+
+            animator.SyncExplicitAppearanceFlags(skinExplicitlySet, timeScaleExplicitlySet);
+            if (animator.LiveAppearance != null)
+            {
+                // 活动期间外观交由动画器单份维护，避免与组件影子集合分裂；离场或存盘时按需回采。
+                activeOverlaySkins?.Clear();
+                activeAttachments?.Clear();
+                activeSlotColors?.Clear();
             }
 
             bool trackZeroPresent = false;
@@ -852,11 +972,75 @@ namespace SpriteEvo
             return result;
         }
 
-        internal void SaveTracks(SkeletonAnimatorBase animator)
+        internal void SaveFromAnimator(SkeletonAnimatorBase animator)
         {
+            if (animator == null || animator.IsDisposed) return;
+
             activeAnimation = animator.CurrentAnimation;
             activeLoop = animator.CurrentLoop;
             savedTracks = CaptureTracksForSave(animator);
+            CaptureAppearanceFromAnimator(animator);
+        }
+
+        internal void CaptureAppearanceFromAnimator(SkeletonAnimatorBase animator)
+        {
+            if (animator == null || animator.IsDisposed) return;
+
+            activeSkin = animator.CurrentSkin;
+            activeTimeScale = animator.TimeScale;
+            activeColor = animator.Color;
+            activeFlipX = animator.FlipX;
+
+            SkeletonAppearanceState live = animator.LiveAppearance;
+            if (live != null)
+            {
+                skinExplicitlySet = live.BaseSkinExplicit;
+                timeScaleExplicitlySet = live.TimeScaleExplicit;
+
+                activeOverlaySkins?.Clear();
+                IReadOnlyList<OverlaySkinLayer> liveLayers = live.OverlaySkinLayers;
+                for (int index = 0; index < liveLayers.Count; index++)
+                {
+                    OverlaySkinLayer layer = liveLayers[index];
+                    if (!string.IsNullOrEmpty(layer.Key) && !string.IsNullOrEmpty(layer.Skin))
+                    {
+                        UpsertSavedOverlaySkin(layer.Key, layer.Skin, layer.Order);
+                    }
+                }
+
+                activeAttachments?.Clear();
+                foreach (KeyValuePair<string, string> pair in live.AttachmentOverrides)
+                {
+                    if (!string.IsNullOrEmpty(pair.Key))
+                    {
+                        (activeAttachments ??= [])[pair.Key] = pair.Value;
+                    }
+                }
+
+                activeSlotColors?.Clear();
+                foreach (KeyValuePair<string, Color?> pair in live.SlotColorOverrides)
+                {
+                    if (!string.IsNullOrEmpty(pair.Key) && pair.Value.HasValue && SkeletonHostUtil.IsFiniteColor(pair.Value.Value))
+                    {
+                        (activeSlotColors ??= [])[pair.Key] = pair.Value.Value;
+                    }
+                }
+
+                PruneStaleSavedExternalAttachments(animator);
+                return;
+            }
+
+            List<OverlaySkinLayer> fallbackLayers = [];
+            animator.GetOverlaySkinLayers(fallbackLayers);
+            activeOverlaySkins?.Clear();
+            for (int index = 0; index < fallbackLayers.Count; index++)
+            {
+                OverlaySkinLayer layer = fallbackLayers[index];
+                if (!string.IsNullOrEmpty(layer.Key) && !string.IsNullOrEmpty(layer.Skin))
+                {
+                    UpsertSavedOverlaySkin(layer.Key, layer.Skin, layer.Order);
+                }
+            }
         }
 
         internal void UpsertSavedOverlaySkin(string layerKey, string skinName, int order)

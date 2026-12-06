@@ -4,7 +4,7 @@
         <defName>SpriteEvo_Inspector</defName>
         <label>Skeleton</label>
         <description>Open SpriteEvo skeleton hierarchy and inspector</description>
-        <workerClass>SpriteEvo.UI.MainButtonWorker_SkelInspector</workerClass>
+        <workerClass>SpriteEvo.UI.MainButtonWorker_SkeletonInspector</workerClass>
         <order>105</order>
         <buttonVisible>true</buttonVisible>
         <iconPath>UI/SpriteEvo_Inspector</iconPath>

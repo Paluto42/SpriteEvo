@@ -6,7 +6,7 @@ using Verse;
 namespace SpriteEvo.Experimental
 {
     // 按角色状态条件竞争目标轨道或叠加皮肤层的面部规则。
-    [PublicApi("0.1.0", ApiStability.Experimental)]
+    [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
     public class FacialRule
     {
         public int priority;
@@ -96,8 +96,16 @@ namespace SpriteEvo.Experimental
             return false;
         }
 
-        internal IEnumerable<string> ConfigErrors(string prefix, int index)
+        internal IEnumerable<string> ConfigErrors(string prefix, int index, int blinkTrack, int reactionTrack)
         {
+            if (track >= 0 && (track < FacialExpressionBehavior.MinManagedTrack || track > FacialExpressionBehavior.MaxManagedTrack))
+            {
+                yield return $"{prefix}: rules[{index}].track must be -1 or in [{FacialExpressionBehavior.MinManagedTrack}, {FacialExpressionBehavior.MaxManagedTrack}].";
+            }
+            if (track >= 0 && (track == blinkTrack || track == reactionTrack))
+            {
+                yield return $"{prefix}: rules[{index}].track ({track}) conflicts with blinkTrack ({blinkTrack}) or reactionTrack ({reactionTrack}).";
+            }
             if (moodMin > moodMax) yield return $"{prefix}: rules[{index}].moodMin must be <= moodMax.";
             if (painMin > painMax) yield return $"{prefix}: rules[{index}].painMin must be <= painMax.";
             if (!float.IsFinite(maxConsciousness) || maxConsciousness < 0f) yield return $"{prefix}: rules[{index}].maxConsciousness must be >= 0.";

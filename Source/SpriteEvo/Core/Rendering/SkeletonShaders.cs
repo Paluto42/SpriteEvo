@@ -42,179 +42,39 @@ namespace SpriteEvo.Rendering
         static Shader tintBlackScreen;
         static Shader tintBlackScreenStraight;
 
-        public static Shader Normal
-        {
-            get => GetOrLoad(ref normal, "SpriteEvo_Skeleton");
-            internal set => normal = value;
-        }
+        public static Shader Normal => GetOrLoad(ref normal, EvoShaderDefOf.SpriteEvo_Skeleton, "SpriteEvo_Skeleton");
+        public static Shader NormalStraight => GetOrLoad(ref normalStraight, EvoShaderDefOf.SpriteEvo_SkeletonStraight, "SpriteEvo_SkeletonStraight");
+        public static Shader Additive => GetOrLoad(ref additive, EvoShaderDefOf.SpriteEvo_SkeletonAdditive, "SpriteEvo_SkeletonAdditive");
+        public static Shader AdditiveStraight => GetOrLoad(ref additiveStraight, EvoShaderDefOf.SpriteEvo_SkeletonAdditiveStraight, "SpriteEvo_SkeletonAdditiveStraight");
+        public static Shader Multiply => GetOrLoad(ref multiply, EvoShaderDefOf.SpriteEvo_SkeletonMultiply, "SpriteEvo_SkeletonMultiply");
+        public static Shader MultiplyStraight => GetOrLoad(ref multiplyStraight, EvoShaderDefOf.SpriteEvo_SkeletonMultiplyStraight, "SpriteEvo_SkeletonMultiplyStraight");
+        public static Shader Screen => GetOrLoad(ref screen, EvoShaderDefOf.SpriteEvo_SkeletonScreen, "SpriteEvo_SkeletonScreen");
+        public static Shader ScreenStraight => GetOrLoad(ref screenStraight, EvoShaderDefOf.SpriteEvo_SkeletonScreenStraight, "SpriteEvo_SkeletonScreenStraight");
 
-        public static Shader NormalStraight
-        {
-            get => GetOrLoad(ref normalStraight, "SpriteEvo_SkeletonStraight");
-            internal set => normalStraight = value;
-        }
+        public static Shader DepthMask => GetOrLoad(ref depthMask, EvoShaderDefOf.SpriteEvo_SkeletonDepthMask, "SpriteEvo_SkeletonDepthMask");
 
-        public static Shader Additive
-        {
-            get => GetOrLoad(ref additive, "SpriteEvo_SkeletonAdditive");
-            internal set => additive = value;
-        }
+        public static Shader DepthCutout => GetOrLoad(ref depthCutout, EvoShaderDefOf.SpriteEvo_SkeletonDepthCutout, "SpriteEvo_SkeletonDepthCutout");
+        public static Shader DepthCutoutStraight => GetOrLoad(ref depthCutoutStraight, EvoShaderDefOf.SpriteEvo_SkeletonDepthCutoutStraight, "SpriteEvo_SkeletonDepthCutoutStraight");
+        public static Shader DepthCutoutAdditive => GetOrLoad(ref depthCutoutAdditive, EvoShaderDefOf.SpriteEvo_SkeletonDepthCutoutAdditive, "SpriteEvo_SkeletonDepthCutoutAdditive");
+        public static Shader DepthCutoutAdditiveStraight => GetOrLoad(ref depthCutoutAdditiveStraight, EvoShaderDefOf.SpriteEvo_SkeletonDepthCutoutAdditiveStraight, "SpriteEvo_SkeletonDepthCutoutAdditiveStraight");
+        public static Shader DepthCutoutMultiply => GetOrLoad(ref depthCutoutMultiply, EvoShaderDefOf.SpriteEvo_SkeletonDepthCutoutMultiply, "SpriteEvo_SkeletonDepthCutoutMultiply");
+        public static Shader DepthCutoutMultiplyStraight => GetOrLoad(ref depthCutoutMultiplyStraight, EvoShaderDefOf.SpriteEvo_SkeletonDepthCutoutMultiplyStraight, "SpriteEvo_SkeletonDepthCutoutMultiplyStraight");
+        public static Shader DepthCutoutScreen => GetOrLoad(ref depthCutoutScreen, EvoShaderDefOf.SpriteEvo_SkeletonDepthCutoutScreen, "SpriteEvo_SkeletonDepthCutoutScreen");
+        public static Shader DepthCutoutScreenStraight => GetOrLoad(ref depthCutoutScreenStraight, EvoShaderDefOf.SpriteEvo_SkeletonDepthCutoutScreenStraight, "SpriteEvo_SkeletonDepthCutoutScreenStraight");
 
-        public static Shader AdditiveStraight
-        {
-            get => GetOrLoad(ref additiveStraight, "SpriteEvo_SkeletonAdditiveStraight");
-            internal set => additiveStraight = value;
-        }
+        public static Shader Fill => GetOrLoad(ref fill, EvoShaderDefOf.SpriteEvo_SkeletonFill, "SpriteEvo_SkeletonFill");
+        public static Shader FillStraight => GetOrLoad(ref fillStraight, EvoShaderDefOf.SpriteEvo_SkeletonFillStraight, "SpriteEvo_SkeletonFillStraight");
+        public static Shader Outline => GetOrLoad(ref outline, EvoShaderDefOf.SpriteEvo_SkeletonOutline, "SpriteEvo_SkeletonOutline");
+        public static Shader OutlineOnly => GetOrLoad(ref outlineOnly, EvoShaderDefOf.SpriteEvo_SkeletonOutlineOnly, "SpriteEvo_SkeletonOutlineOnly");
 
-        public static Shader Multiply
-        {
-            get => GetOrLoad(ref multiply, "SpriteEvo_SkeletonMultiply");
-            internal set => multiply = value;
-        }
-
-        public static Shader MultiplyStraight
-        {
-            get => GetOrLoad(ref multiplyStraight, "SpriteEvo_SkeletonMultiplyStraight");
-            internal set => multiplyStraight = value;
-        }
-
-        public static Shader Screen
-        {
-            get => GetOrLoad(ref screen, "SpriteEvo_SkeletonScreen");
-            internal set => screen = value;
-        }
-
-        public static Shader ScreenStraight
-        {
-            get => GetOrLoad(ref screenStraight, "SpriteEvo_SkeletonScreenStraight");
-            internal set => screenStraight = value;
-        }
-
-        public static Shader DepthMask
-        {
-            get => GetOrLoad(ref depthMask, "SpriteEvo_SkeletonDepthMask");
-            internal set => depthMask = value;
-        }
-
-        public static Shader DepthCutout
-        {
-            get => GetOrLoad(ref depthCutout, "SpriteEvo_SkeletonDepthCutout");
-            internal set => depthCutout = value;
-        }
-
-        public static Shader DepthCutoutStraight
-        {
-            get => GetOrLoad(ref depthCutoutStraight, "SpriteEvo_SkeletonDepthCutoutStraight");
-            internal set => depthCutoutStraight = value;
-        }
-
-        public static Shader DepthCutoutAdditive
-        {
-            get => GetOrLoad(ref depthCutoutAdditive, "SpriteEvo_SkeletonDepthCutoutAdditive");
-            internal set => depthCutoutAdditive = value;
-        }
-
-        public static Shader DepthCutoutAdditiveStraight
-        {
-            get => GetOrLoad(ref depthCutoutAdditiveStraight, "SpriteEvo_SkeletonDepthCutoutAdditiveStraight");
-            internal set => depthCutoutAdditiveStraight = value;
-        }
-
-        public static Shader DepthCutoutMultiply
-        {
-            get => GetOrLoad(ref depthCutoutMultiply, "SpriteEvo_SkeletonDepthCutoutMultiply");
-            internal set => depthCutoutMultiply = value;
-        }
-
-        public static Shader DepthCutoutMultiplyStraight
-        {
-            get => GetOrLoad(ref depthCutoutMultiplyStraight, "SpriteEvo_SkeletonDepthCutoutMultiplyStraight");
-            internal set => depthCutoutMultiplyStraight = value;
-        }
-
-        public static Shader DepthCutoutScreen
-        {
-            get => GetOrLoad(ref depthCutoutScreen, "SpriteEvo_SkeletonDepthCutoutScreen");
-            internal set => depthCutoutScreen = value;
-        }
-
-        public static Shader DepthCutoutScreenStraight
-        {
-            get => GetOrLoad(ref depthCutoutScreenStraight, "SpriteEvo_SkeletonDepthCutoutScreenStraight");
-            internal set => depthCutoutScreenStraight = value;
-        }
-
-        public static Shader Fill
-        {
-            get => GetOrLoad(ref fill, "SpriteEvo_SkeletonFill");
-            internal set => fill = value;
-        }
-
-        public static Shader FillStraight
-        {
-            get => GetOrLoad(ref fillStraight, "SpriteEvo_SkeletonFillStraight");
-            internal set => fillStraight = value;
-        }
-
-        public static Shader Outline
-        {
-            get => GetOrLoad(ref outline, "SpriteEvo_SkeletonOutline");
-            internal set => outline = value;
-        }
-
-        public static Shader OutlineOnly
-        {
-            get => GetOrLoad(ref outlineOnly, "SpriteEvo_SkeletonOutlineOnly");
-            internal set => outlineOnly = value;
-        }
-
-        public static Shader TintBlack
-        {
-            get => GetOrLoad(ref tintBlack, "SpriteEvo_SkeletonTintBlack");
-            internal set => tintBlack = value;
-        }
-
-        public static Shader TintBlackStraight
-        {
-            get => GetOrLoad(ref tintBlackStraight, "SpriteEvo_SkeletonTintBlackStraight");
-            internal set => tintBlackStraight = value;
-        }
-
-        public static Shader TintBlackAdditive
-        {
-            get => GetOrLoad(ref tintBlackAdditive, "SpriteEvo_SkeletonTintBlackAdditive");
-            internal set => tintBlackAdditive = value;
-        }
-
-        public static Shader TintBlackAdditiveStraight
-        {
-            get => GetOrLoad(ref tintBlackAdditiveStraight, "SpriteEvo_SkeletonTintBlackAdditiveStraight");
-            internal set => tintBlackAdditiveStraight = value;
-        }
-
-        public static Shader TintBlackMultiply
-        {
-            get => GetOrLoad(ref tintBlackMultiply, "SpriteEvo_SkeletonTintBlackMultiply");
-            internal set => tintBlackMultiply = value;
-        }
-
-        public static Shader TintBlackMultiplyStraight
-        {
-            get => GetOrLoad(ref tintBlackMultiplyStraight, "SpriteEvo_SkeletonTintBlackMultiplyStraight");
-            internal set => tintBlackMultiplyStraight = value;
-        }
-
-        public static Shader TintBlackScreen
-        {
-            get => GetOrLoad(ref tintBlackScreen, "SpriteEvo_SkeletonTintBlackScreen");
-            internal set => tintBlackScreen = value;
-        }
-
-        public static Shader TintBlackScreenStraight
-        {
-            get => GetOrLoad(ref tintBlackScreenStraight, "SpriteEvo_SkeletonTintBlackScreenStraight");
-            internal set => tintBlackScreenStraight = value;
-        }
+        public static Shader TintBlack => GetOrLoad(ref tintBlack, EvoShaderDefOf.SpriteEvo_SkeletonTintBlack, "SpriteEvo_SkeletonTintBlack");
+        public static Shader TintBlackStraight => GetOrLoad(ref tintBlackStraight, EvoShaderDefOf.SpriteEvo_SkeletonTintBlackStraight, "SpriteEvo_SkeletonTintBlackStraight");
+        public static Shader TintBlackAdditive => GetOrLoad(ref tintBlackAdditive, EvoShaderDefOf.SpriteEvo_SkeletonTintBlackAdditive, "SpriteEvo_SkeletonTintBlackAdditive");
+        public static Shader TintBlackAdditiveStraight => GetOrLoad(ref tintBlackAdditiveStraight, EvoShaderDefOf.SpriteEvo_SkeletonTintBlackAdditiveStraight, "SpriteEvo_SkeletonTintBlackAdditiveStraight");
+        public static Shader TintBlackMultiply => GetOrLoad(ref tintBlackMultiply, EvoShaderDefOf.SpriteEvo_SkeletonTintBlackMultiply, "SpriteEvo_SkeletonTintBlackMultiply");
+        public static Shader TintBlackMultiplyStraight => GetOrLoad(ref tintBlackMultiplyStraight, EvoShaderDefOf.SpriteEvo_SkeletonTintBlackMultiplyStraight, "SpriteEvo_SkeletonTintBlackMultiplyStraight");
+        public static Shader TintBlackScreen => GetOrLoad(ref tintBlackScreen, EvoShaderDefOf.SpriteEvo_SkeletonTintBlackScreen, "SpriteEvo_SkeletonTintBlackScreen");
+        public static Shader TintBlackScreenStraight => GetOrLoad(ref tintBlackScreenStraight, EvoShaderDefOf.SpriteEvo_SkeletonTintBlackScreenStraight, "SpriteEvo_SkeletonTintBlackScreenStraight");
 
         public static Shader ResolveTintBlack(SkeletonBlendMode blendMode, bool premultipliedAlpha)
         {
@@ -249,11 +109,45 @@ namespace SpriteEvo.Rendering
             };
         }
 
-        static Shader GetOrLoad(ref Shader cached, string shaderName)
+        internal static void ResetCache()
+        {
+            normal = null;
+            normalStraight = null;
+            additive = null;
+            additiveStraight = null;
+            multiply = null;
+            multiplyStraight = null;
+            screen = null;
+            screenStraight = null;
+            depthMask = null;
+            depthCutout = null;
+            depthCutoutStraight = null;
+            depthCutoutAdditive = null;
+            depthCutoutAdditiveStraight = null;
+            depthCutoutMultiply = null;
+            depthCutoutMultiplyStraight = null;
+            depthCutoutScreen = null;
+            depthCutoutScreenStraight = null;
+            fill = null;
+            fillStraight = null;
+            outline = null;
+            outlineOnly = null;
+            tintBlack = null;
+            tintBlackStraight = null;
+            tintBlackAdditive = null;
+            tintBlackAdditiveStraight = null;
+            tintBlackMultiply = null;
+            tintBlackMultiplyStraight = null;
+            tintBlackScreen = null;
+            tintBlackScreenStraight = null;
+        }
+
+        static Shader GetOrLoad(ref Shader cached, ShaderDef shaderDef, string shaderName)
         {
             if (cached == null)
             {
-                cached = ShaderDatabase.LoadShader(shaderName);
+                Shader fromDef = shaderDef?.Shader;
+                cached = fromDef != null ? fromDef : ShaderDatabase.LoadShader(shaderName);
             }
 
             return cached;

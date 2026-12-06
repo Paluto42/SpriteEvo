@@ -71,11 +71,7 @@ namespace SpriteEvo
 
         [Unsaved] SkeletonModel cachedDefaultModel;
 
-        [Unsaved] SkeletonModel cachedTolerantDefaultModel;
-
         [Unsaved] Dictionary<string, SkeletonModel> cachedVariantModels;
-
-        [Unsaved] Dictionary<string, SkeletonModel> cachedTolerantVariantModels;
 
         protected virtual bool DefaultWriteDepth => true;
 
@@ -132,7 +128,7 @@ namespace SpriteEvo
             }
 
             resolvedId = HasVariants ? SelectInitialVariant(host)?.id : null;
-            return true;
+            return !HasVariants || asset != null || !string.IsNullOrEmpty(resolvedId);
         }
 
         // 校验已保存的变体 ID；若该变体已从 Def 移除则自动回退到默认变体并仅告警一次。
@@ -185,12 +181,15 @@ namespace SpriteEvo
             SkeletonModelVariant selected = VariantWorker.SelectVariant(this, hostThing, variants);
             if (selected != null) return selected;
 
+            // 有真实宿主但筛选无命中时，绝不越权挑选 weight=0 的显式限定变体；交由顶层默认资产或由上层决定。
+            if (hostThing != null) return null;
+
             for (int index = 0; index < variants.Count; index++)
             {
                 if (variants[index] != null && variants[index].weight > 0f) return variants[index];
             }
 
-            return variants[0];
+            return asset == null ? variants[0] : null;
         }
 
         public SpineAssetDef ResolveAssetForFacing(Rot4 facing)
@@ -313,15 +312,12 @@ namespace SpriteEvo
 
         public SkeletonModel ToModel()
         {
-            return ToModel(null, true);
+            return ToModel(null);
         }
 
+        // 静态作者配置只按单一模型解释并缓存，不再因存在兄弟变体而静默降级校验严格度；
+        // 热切换迁移或检视器宽容预览由 SkeletonAnimatorBase.TryCreate 传入运行期宽容覆盖。
         public SkeletonModel ToModel(string variantId)
-        {
-            return ToModel(variantId, !HasVariants);
-        }
-
-        internal SkeletonModel ToModel(string variantId, bool strictValidation)
         {
             SkeletonModelVariant variant = ResolveVariant(variantId);
             if (variant == null && asset == null && HasVariants)
@@ -331,22 +327,14 @@ namespace SpriteEvo
 
             if (variant == null)
             {
-                if (strictValidation)
-                {
-                    cachedDefaultModel ??= BuildModel(null, true);
-                    return cachedDefaultModel;
-                }
-
-                cachedTolerantDefaultModel ??= BuildModel(null, false);
-                return cachedTolerantDefaultModel;
+                cachedDefaultModel ??= BuildModel(null);
+                return cachedDefaultModel;
             }
 
-            Dictionary<string, SkeletonModel> cache = strictValidation
-                ? (cachedVariantModels ??= [])
-                : (cachedTolerantVariantModels ??= []);
+            Dictionary<string, SkeletonModel> cache = cachedVariantModels ??= [];
             if (!cache.TryGetValue(variant.id, out SkeletonModel model))
             {
-                model = BuildModel(variant, strictValidation);
+                model = BuildModel(variant);
                 cache[variant.id] = model;
             }
 
@@ -359,9 +347,14 @@ namespace SpriteEvo
             if (meshRender == null) return;
 
             SyncSingleModel(cachedDefaultModel, null);
-            SyncSingleModel(cachedTolerantDefaultModel, null);
             SyncVariantCache(cachedVariantModels);
-            SyncVariantCache(cachedTolerantVariantModels);
+        }
+
+        // 朝向规则、裁切或世界运动等实例构建参数被检视器修改后，清空旧模型缓存以便重建时生效。
+        internal void InvalidateCachedModels()
+        {
+            cachedDefaultModel = null;
+            cachedVariantModels?.Clear();
         }
 
         // 变体仅换皮肤/外观而未替换 asset 时继承顶层 facingAssets；若变体换了独立 asset 则不混用顶层切面。
@@ -373,7 +366,7 @@ namespace SpriteEvo
             return variant.asset == null ? facingAssets : null;
         }
 
-        SkeletonModel BuildModel(SkeletonModelVariant variant, bool strictValidation)
+        SkeletonModel BuildModel(SkeletonModelVariant variant)
         {
             List<SlotSetting> effectiveSlotSettings = variant?.slotSettings ?? properties?.slotSettings;
             List<SlotTint> slotTints = null;
@@ -416,7 +409,7 @@ namespace SpriteEvo
                 physics != null ? physics.rotationFactor : 1f,
                 facingRule,
                 slotTints,
-                strictValidation,
+                true,
                 modelId);
 
             SkeletonMeshRenderOptions meshRenderOptions = BuildMeshRenderOptions(variant);
@@ -644,6 +637,10 @@ namespace SpriteEvo
                 if (meshRender.renderQueue.HasValue && (meshRender.renderQueue.Value < 1000 || meshRender.renderQueue.Value > 5000))
                 {
                     yield return $"{defName}: meshRender.renderQueue must be in [1000, 5000].";
+                }
+                if (meshRender.renderQueue.HasValue && meshRender.renderQueue.Value <= 2500 && (meshRender.writeDepth ?? DefaultWriteDepth))
+                {
+                    yield return $"{defName}: meshRender.renderQueue ({meshRender.renderQueue.Value}) <= 2500 disables depth mask and outline passes and breaks multi-segment Spine draw order in Waylith; use renderQueue > 2500 (or writeDepth=false only for single-segment assets).";
                 }
                 if (!float.IsFinite(meshRender.depthAlphaCutoff) || meshRender.depthAlphaCutoff <= 0f || meshRender.depthAlphaCutoff >= 1f)
                 {

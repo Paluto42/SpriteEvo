@@ -10,20 +10,22 @@ namespace SpriteEvo.Runtime
 {
     public class FacingAnimSkeletonAnimator : SkeletonAnimatorBase
     {
-        readonly SkeletonMapMeshes[] normalMeshes = new SkeletonMapMeshes[4];
+        readonly SkeletonMeshCacheBank meshBank = new();
         readonly List<TrackEntry> tmpReadTracks = [];
         readonly List<TrackEntry> tmpResolvedTracks = [];
         readonly SkeletonAppearanceState appearance = new();
+        readonly FacingAnimationLookupCache animNameCache = new();
 
-        SkeletonMapMeshes[] effectMeshes;
         SkeletonDataAsset asset;
         ISkeletonInstance instance;
         ISkeletonInstance portraitInstance;
         FacingAnimPrefixes prefixes;
 
-        int trackSyncRevision;
+        int trackStructureRevision;
+        int trackClockRevision;
         int portraitAppearanceVersion = -1;
-        int portraitSyncedTrackRevision = -1;
+        int portraitSyncedStructureRevision = -1;
+        int portraitSyncedClockRevision = -1;
         SkeletonFacing portraitSyncedFacing = (SkeletonFacing)255;
         bool portraitCreationFailed;
 
@@ -35,6 +37,8 @@ namespace SpriteEvo.Runtime
         public override bool FlipX => !IsDisposed && instance != null && instance.FlipX;
 
         protected override ISkeletonInstance ActiveInspectInstance => instance;
+
+        internal override SkeletonAppearanceState LiveAppearance => IsDisposed ? null : appearance;
 
         protected override bool OnInitialize()
         {
@@ -49,7 +53,7 @@ namespace SpriteEvo.Runtime
             string initialAnim = Model.Instance.InitialAnimation;
             if (!string.IsNullOrEmpty(initialAnim) && !SetAnimation(0, initialAnim, Model.Instance.Loop))
             {
-                if (Model.Instance.StrictValidation)
+                if (EffectiveStrictValidation)
                 {
                     Log.Error($"[SpriteEvo] Initial animation '{initialAnim}' not found in '{Model.Id}' for facing {CurrentFacing}.");
                     return false;
@@ -60,6 +64,8 @@ namespace SpriteEvo.Runtime
 
             return true;
         }
+
+        public override string NormalizeAnimationName(string animationName) => StripPrefix(animationName);
 
         public override int GetGeometryVersion(SkeletonFacing facing)
         {
@@ -86,7 +92,7 @@ namespace SpriteEvo.Runtime
                 }
                 if (float.IsFinite(deltaSeconds) && deltaSeconds > 0f && appearance.TimeScale > 0f)
                 {
-                    trackSyncRevision++;
+                    trackClockRevision++;
                 }
             }
         }
@@ -105,9 +111,11 @@ namespace SpriteEvo.Runtime
                 instance,
                 tmpReadTracks,
                 tmpResolvedTracks,
-                rawName => ResolvePrefixedAnimation(instance, prefixes, StripPrefix(rawName), facing),
+                (Self: this, Target: instance, Facing: facing),
+                static (ctx, rawName) => ctx.Self.ResolveCached(ctx.Target, ctx.Self.StripPrefix(rawName), ctx.Facing),
                 resetPhysics: false);
-            trackSyncRevision++;
+            trackStructureRevision++;
+            trackClockRevision++;
         }
 
         public override SkeletonMapMeshes PrepareMeshes(SkeletonFacing facing, float maxSlotDepthSpan, SkeletonRenderEffect effect)
@@ -134,7 +142,7 @@ namespace SpriteEvo.Runtime
             PrepareInstanceGeometry(renderInstance, geometryFacing, suppressPoseModifier);
             if (IsDisposed || instance == null) return null;
 
-            return UpdateMeshSlot(normalMeshes, ref effectMeshes, (int)facing, renderInstance, asset, maxSlotDepthSpan, effect);
+            return UpdateMeshBank(meshBank, (int)facing, suppressPoseModifier, renderInstance, asset, maxSlotDepthSpan, effect);
         }
 
         public override ISkeletonInstance PrepareGraphicInstance(SkeletonFacing? facing)
@@ -204,7 +212,8 @@ namespace SpriteEvo.Runtime
                 return false;
             }
 
-            trackSyncRevision++;
+            trackStructureRevision++;
+            trackClockRevision++;
             return true;
         }
 
@@ -329,7 +338,7 @@ namespace SpriteEvo.Runtime
             if (IsDisposed || instance == null) return false;
             if (mixDuration.HasValue && !IsValidMixDuration(mixDuration.Value)) return false;
 
-            string resolved = ResolvePrefixedAnimation(instance, prefixes, animationName, CurrentFacing);
+            string resolved = ResolveCached(instance, animationName, CurrentFacing);
             if (string.IsNullOrEmpty(resolved)) return false;
 
             bool applied = mixDuration.HasValue
@@ -337,7 +346,8 @@ namespace SpriteEvo.Runtime
                 : instance.SetAnimation(track, resolved, loop);
             if (!applied) return false;
 
-            trackSyncRevision++;
+            trackStructureRevision++;
+            trackClockRevision++;
             return true;
         }
 
@@ -346,7 +356,7 @@ namespace SpriteEvo.Runtime
             if (IsDisposed || instance == null) return false;
             if (mixDuration.HasValue && !IsValidMixDuration(mixDuration.Value)) return false;
 
-            string resolved = ResolvePrefixedAnimation(instance, prefixes, animationName, CurrentFacing);
+            string resolved = ResolveCached(instance, animationName, CurrentFacing);
             if (string.IsNullOrEmpty(resolved)) return false;
 
             bool applied = mixDuration.HasValue
@@ -354,7 +364,8 @@ namespace SpriteEvo.Runtime
                 : instance.AddAnimation(track, resolved, loop, delay);
             if (!applied) return false;
 
-            trackSyncRevision++;
+            trackStructureRevision++;
+            trackClockRevision++;
             return true;
         }
 
@@ -365,7 +376,8 @@ namespace SpriteEvo.Runtime
                 return false;
             }
 
-            trackSyncRevision++;
+            trackStructureRevision++;
+            trackClockRevision++;
             return true;
         }
 
@@ -376,13 +388,14 @@ namespace SpriteEvo.Runtime
                 return false;
             }
 
-            trackSyncRevision++;
+            trackStructureRevision++;
+            trackClockRevision++;
             return true;
         }
 
         public override string GetAnimation(int track) => !IsDisposed && instance != null ? StripPrefix(instance.GetAnimation(track)) : null;
         public override bool GetLoop(int track) => !IsDisposed && instance != null && instance.GetLoop(track);
-        public override bool HasAnimation(string animationName) => !IsDisposed && instance != null && ResolvePrefixedAnimation(instance, prefixes, animationName, CurrentFacing) != null;
+        public override bool HasAnimation(string animationName) => !IsDisposed && instance != null && ResolveCached(instance, animationName, CurrentFacing) != null;
         public override bool HasSkin(string skinName) => !IsDisposed && instance != null && instance.HasSkin(skinName);
         public override bool HasSlot(string slotName) => !IsDisposed && instance != null && instance.HasSlot(slotName);
         public override bool HasAttachment(string slotName, string attachmentName) => !IsDisposed && instance != null && instance.HasAttachment(slotName, attachmentName);
@@ -392,7 +405,7 @@ namespace SpriteEvo.Runtime
             duration = 0f;
             if (IsDisposed || instance == null) return false;
 
-            string resolved = ResolvePrefixedAnimation(instance, prefixes, animationName, CurrentFacing);
+            string resolved = ResolveCached(instance, animationName, CurrentFacing);
             return !string.IsNullOrEmpty(resolved) && instance.TryGetAnimationDuration(resolved, out duration);
         }
 
@@ -401,7 +414,7 @@ namespace SpriteEvo.Runtime
             time = 0f;
             if (IsDisposed || instance == null) return false;
 
-            string resolved = ResolvePrefixedAnimation(instance, prefixes, animationName, CurrentFacing);
+            string resolved = ResolveCached(instance, animationName, CurrentFacing);
             return !string.IsNullOrEmpty(resolved) && instance.TryGetEventTime(resolved, eventName, out time);
         }
 
@@ -412,7 +425,7 @@ namespace SpriteEvo.Runtime
             results.Clear();
             if (IsDisposed || instance == null) return;
 
-            string resolved = ResolvePrefixedAnimation(instance, prefixes, animationName, CurrentFacing);
+            string resolved = ResolveCached(instance, animationName, CurrentFacing);
             if (!string.IsNullOrEmpty(resolved))
             {
                 instance.GetAnimationEvents(resolved, results);
@@ -423,7 +436,8 @@ namespace SpriteEvo.Runtime
         {
             if (IsDisposed || instance == null || !instance.SetTrackTimeScale(track, timeScale)) return false;
 
-            trackSyncRevision++;
+            trackStructureRevision++;
+            trackClockRevision++;
             return true;
         }
 
@@ -431,7 +445,7 @@ namespace SpriteEvo.Runtime
         {
             if (IsDisposed || instance == null || !instance.SetTrackTime(track, trackTime)) return false;
 
-            trackSyncRevision++;
+            trackClockRevision++;
             return true;
         }
 
@@ -459,7 +473,8 @@ namespace SpriteEvo.Runtime
         {
             if (IsDisposed || instance == null || !instance.SetTrackAlpha(track, alpha)) return false;
 
-            trackSyncRevision++;
+            trackStructureRevision++;
+            trackClockRevision++;
             return true;
         }
 
@@ -467,7 +482,8 @@ namespace SpriteEvo.Runtime
         {
             if (IsDisposed || instance == null || !instance.ClearTrack(track)) return false;
 
-            trackSyncRevision++;
+            trackStructureRevision++;
+            trackClockRevision++;
             return true;
         }
 
@@ -508,6 +524,7 @@ namespace SpriteEvo.Runtime
             if (IsDisposed || instance == null || !instance.SetSkin(skinName)) return false;
 
             appearance.BaseSkin = skinName;
+            appearance.BaseSkinExplicit = true;
             appearance.Version++;
             return true;
         }
@@ -609,6 +626,7 @@ namespace SpriteEvo.Runtime
             if (IsDisposed || instance == null || !instance.SetTimeScale(value)) return false;
 
             appearance.TimeScale = value;
+            appearance.TimeScaleExplicit = true;
             appearance.Version++;
             return true;
         }
@@ -640,12 +658,11 @@ namespace SpriteEvo.Runtime
             portraitInstance = null;
             asset = null;
             appearance.Clear();
+            animNameCache.Clear();
             tmpReadTracks.Clear();
             tmpResolvedTracks.Clear();
 
-            DisposeMeshSlots(normalMeshes);
-            DisposeMeshSlots(effectMeshes);
-            effectMeshes = null;
+            meshBank.Dispose();
 
             Exception firstError = null;
             try
@@ -686,7 +703,8 @@ namespace SpriteEvo.Runtime
         }
 
         string GetPrefix(SkeletonFacing facing) => prefixes?.GetPrefix(facing);
-        string StripPrefix(string rawName) => prefixes != null ? prefixes.StripKnownPrefix(rawName) : rawName;
+        string StripPrefix(string rawName) => animNameCache.StripPrefix(prefixes, rawName);
+        string ResolveCached(ISkeletonInstance target, string logicalName, SkeletonFacing facing) => animNameCache.ResolvePrefixed(target, prefixes, logicalName, facing);
         bool RequiresAlternateFacingPose(SkeletonFacing facing) => facing != CurrentFacing && GetPrefix(facing) != GetPrefix(CurrentFacing);
 
         ISkeletonInstance EnsurePortraitInstance()
@@ -706,7 +724,8 @@ namespace SpriteEvo.Runtime
                 portraitInstance.SetPhysicsMixScale(instance.PhysicsMixScale);
             }
             portraitAppearanceVersion = -1;
-            portraitSyncedTrackRevision = -1;
+            portraitSyncedStructureRevision = -1;
+            portraitSyncedClockRevision = -1;
             portraitSyncedFacing = (SkeletonFacing)255;
             return portraitInstance;
         }
@@ -714,18 +733,26 @@ namespace SpriteEvo.Runtime
         void SyncPortraitInstance(ISkeletonInstance target, SkeletonFacing facing)
         {
             SyncAuxiliaryAppearance(target, appearance, ref portraitAppearanceVersion);
-            if (portraitSyncedTrackRevision == trackSyncRevision && portraitSyncedFacing == facing) return;
+            if (portraitSyncedStructureRevision == trackStructureRevision &&
+                portraitSyncedClockRevision == trackClockRevision &&
+                portraitSyncedFacing == facing)
+            {
+                return;
+            }
 
             SyncAuxiliaryTracks(
                 instance,
                 target,
-                ref portraitSyncedTrackRevision,
+                ref portraitSyncedStructureRevision,
+                ref portraitSyncedClockRevision,
                 ref portraitSyncedFacing,
-                trackSyncRevision,
+                trackStructureRevision,
+                trackClockRevision,
                 facing,
                 tmpReadTracks,
                 tmpResolvedTracks,
-                rawName => ResolvePrefixedAnimation(target, prefixes, StripPrefix(rawName), facing));
+                (Self: this, Target: target, Facing: facing),
+                static (ctx, rawName) => ctx.Self.ResolveCached(ctx.Target, ctx.Self.StripPrefix(rawName), ctx.Facing));
         }
 
         void HandleAnimationCompleted(int track, string animationName) => RaiseAnimationCompleted(track, StripPrefix(animationName));

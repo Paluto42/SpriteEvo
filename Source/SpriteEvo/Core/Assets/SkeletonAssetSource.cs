@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 
 namespace SpriteEvo.Assets
@@ -16,6 +17,7 @@ namespace SpriteEvo.Assets
     public class SkeletonAssetSource : IEquatable<SkeletonAssetSource>
     {
         readonly AnimationMix[] frozenMixes;
+        readonly ReadOnlyCollection<AnimationMix> readOnlyMixes;
         readonly int cachedHashCode;
 
         // 仅用于日志标识，不参与资源池去重键比较。
@@ -39,7 +41,7 @@ namespace SpriteEvo.Assets
 
         public float DefaultMix { get; }
 
-        public IReadOnlyList<AnimationMix> Mixes => frozenMixes;
+        public IReadOnlyList<AnimationMix> Mixes => readOnlyMixes;
 
         public SkeletonAssetSource(
             string id,
@@ -65,6 +67,7 @@ namespace SpriteEvo.Assets
             Scale = scale;
             DefaultMix = defaultMix;
             frozenMixes = mixes != null && mixes.Count > 0 ? [.. mixes] : [];
+            readOnlyMixes = Array.AsReadOnly(frozenMixes);
             cachedHashCode = ComputeHashCode();
         }
 

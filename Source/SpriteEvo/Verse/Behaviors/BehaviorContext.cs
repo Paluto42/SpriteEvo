@@ -19,23 +19,72 @@ namespace SpriteEvo.Behaviors
 
     public class BehaviorContext
     {
-        public ISkeletonController Controller { get; }
-        public SkeletonDefBase Def { get; }
+        sealed class SharedHostData
+        {
+            public readonly ISkeletonController Controller;
+            public readonly SkeletonDefBase Def;
+            public readonly SkeletonHostKind HostKind;
+            public readonly Pawn Pawn;
+            public readonly Thing Thing;
+            public readonly string Channel;
+            public readonly bool IsRestoredFromSave;
+            public readonly Action<bool> FinishCallback;
+            public Rot4 Facing;
+            public string VariantId;
 
-        public SkeletonHostKind HostKind { get; }
+            public SharedHostData(
+                ISkeletonController controller,
+                SkeletonDefBase def,
+                string variantId,
+                SkeletonHostKind hostKind,
+                Pawn pawn,
+                Thing thing,
+                string channel,
+                bool isRestoredFromSave,
+                Rot4 facing,
+                Action<bool> finishCallback)
+            {
+                Controller = controller;
+                Def = def;
+                VariantId = variantId;
+                HostKind = hostKind;
+                Pawn = pawn;
+                Thing = thing ?? pawn;
+                Channel = channel ?? (controller is CompSkeletonBase comp ? comp.Channel : null);
+                IsRestoredFromSave = isRestoredFromSave;
+                Facing = facing;
+                FinishCallback = finishCallback;
+            }
+        }
 
-        public Pawn Pawn { get; }
-        public Thing Thing { get; }
+        readonly SharedHostData shared;
+        readonly SkeletonBehavior ownerBehavior;
+
+        public ISkeletonController Controller => shared.Controller;
+        public SkeletonDefBase Def => shared.Def;
+
+        public SkeletonHostKind HostKind => shared.HostKind;
+
+        public Pawn Pawn => shared.Pawn;
+        public Thing Thing => shared.Thing;
 
         // 宿主骨骼通道标识（角色与直画骨骼组件为其 Channel，特效与 UI 视图为 null）。
-        public string Channel { get; }
+        public string Channel => shared.Channel;
 
         // 0 号主轨已从组件记录恢复；普通退场后重建也可为真，磁盘读档请查组件的 WasLoadedFromSave。
-        public bool IsRestoredFromSave { get; }
+        public bool IsRestoredFromSave => shared.IsRestoredFromSave;
 
-        public Rot4 Facing { get; internal set; }
+        public Rot4 Facing
+        {
+            get => shared.Facing;
+            internal set => shared.Facing = value;
+        }
 
-        public string VariantId { get; internal set; }
+        public string VariantId
+        {
+            get => shared.VariantId;
+            internal set => shared.VariantId = value;
+        }
 
         /// <summary>当前行为实例的卸载取消令牌；行为脱离宿主前自动触发。</summary>
         public CancellationToken DetachToken
@@ -47,21 +96,18 @@ namespace SpriteEvo.Behaviors
             }
         }
 
-        Action<bool> finishCallback;
-        SkeletonBehavior ownerBehavior;
-
         public void RequestFinish(bool withFadeOut)
         {
-            finishCallback?.Invoke(withFadeOut);
+            shared.FinishCallback?.Invoke(withFadeOut);
         }
 
-        /// <summary>等待当前骨骼宿主的下一次更新推进。</summary>
+        /// <summary>等待当前骨骼宿主的下一次视觉更新步进（跟随 OnTick 节奏；严格 1:1 游戏逻辑 Tick 请使用 OnGameTick 或 EvoTaskVerse）。</summary>
         public EvoTask NextTick()
         {
             return NextTick(CancellationToken.None);
         }
 
-        /// <summary>等待当前骨骼宿主的下一次更新推进，支持附加取消令牌。</summary>
+        /// <summary>等待当前骨骼宿主的下一次视觉更新步进（跟随 OnTick 节奏；严格 1:1 游戏逻辑 Tick 请使用 OnGameTick 或 EvoTaskVerse），支持附加取消令牌。</summary>
         public EvoTask NextTick(CancellationToken cancellationToken)
         {
             if (TryGetUnavailableTask(cancellationToken, out EvoTask unavailable)) return unavailable;
@@ -69,13 +115,13 @@ namespace SpriteEvo.Behaviors
             return ownerBehavior.GetOrCreateTaskHost().NextTick(cancellationToken);
         }
 
-        /// <summary>按当前骨骼宿主的推进时间等待指定秒数，自动跟随宿主生命周期取消。</summary>
+        /// <summary>按当前骨骼宿主的视觉更新推进时间等待指定秒数（跟随 OnTick 节奏；严格 1:1 游戏逻辑 Tick 请使用 EvoTaskVerse），自动跟随宿主生命周期取消。</summary>
         public EvoTask Delay(float seconds)
         {
             return Delay(seconds, CancellationToken.None);
         }
 
-        /// <summary>按当前骨骼宿主的推进时间等待指定秒数，支持附加取消令牌。</summary>
+        /// <summary>按当前骨骼宿主的视觉更新推进时间等待指定秒数（跟随 OnTick 节奏；严格 1:1 游戏逻辑 Tick 请使用 EvoTaskVerse），支持附加取消令牌。</summary>
         public EvoTask Delay(float seconds, CancellationToken cancellationToken)
         {
             if (TryGetUnavailableTask(cancellationToken, out EvoTask unavailable)) return unavailable;
@@ -83,13 +129,13 @@ namespace SpriteEvo.Behaviors
             return ownerBehavior.GetOrCreateTaskHost().Delay(seconds, cancellationToken);
         }
 
-        /// <summary>按当前骨骼宿主的推进时间延时等待，并将剩余秒数实时写入状态对象。</summary>
+        /// <summary>按当前骨骼宿主的视觉更新推进时间延时等待（跟随 OnTick 节奏），并将剩余秒数实时写入状态对象。</summary>
         public EvoTask Delay(EvoTaskState state, string timerKey, float defaultSeconds)
         {
             return Delay(state, timerKey, defaultSeconds, CancellationToken.None);
         }
 
-        /// <summary>按当前骨骼宿主的推进时间延时等待并写入状态对象，支持附加取消令牌。</summary>
+        /// <summary>按当前骨骼宿主的视觉更新推进时间延时等待（跟随 OnTick 节奏）并写入状态对象，支持附加取消令牌。</summary>
         public EvoTask Delay(EvoTaskState state, string timerKey, float defaultSeconds, CancellationToken cancellationToken)
         {
             if (TryGetUnavailableTask(cancellationToken, out EvoTask unavailable)) return unavailable;
@@ -153,13 +199,13 @@ namespace SpriteEvo.Behaviors
             return ownerBehavior.GetOrCreateTaskHost().WaitAction(actionId, cancellationToken);
         }
 
-        /// <summary>按当前骨骼宿主更新轮询等待条件返回 true。</summary>
+        /// <summary>按当前骨骼宿主的视觉更新步进轮询等待条件返回 true。</summary>
         public EvoTask WaitUntil(Func<bool> predicate)
         {
             return WaitUntil(predicate, CancellationToken.None);
         }
 
-        /// <summary>按当前骨骼宿主更新轮询等待条件返回 true，支持附加取消令牌。</summary>
+        /// <summary>按当前骨骼宿主的视觉更新步进轮询等待条件返回 true，支持附加取消令牌。</summary>
         public EvoTask WaitUntil(Func<bool> predicate, CancellationToken cancellationToken)
         {
             if (TryGetUnavailableTask(cancellationToken, out EvoTask unavailable)) return unavailable;
@@ -169,19 +215,7 @@ namespace SpriteEvo.Behaviors
 
         internal BehaviorContext Bind(SkeletonBehavior behavior)
         {
-            BehaviorContext bound = new(
-                Controller,
-                Def,
-                VariantId,
-                HostKind,
-                Pawn,
-                Thing,
-                Channel,
-                IsRestoredFromSave,
-                Facing,
-                finishCallback);
-            bound.ownerBehavior = behavior;
-            return bound;
+            return new BehaviorContext(shared, behavior);
         }
 
         bool TryGetUnavailableTask(CancellationToken cancellationToken, out EvoTask task)
@@ -255,6 +289,12 @@ namespace SpriteEvo.Behaviors
         {
         }
 
+        BehaviorContext(SharedHostData shared, SkeletonBehavior ownerBehavior)
+        {
+            this.shared = shared;
+            this.ownerBehavior = ownerBehavior;
+        }
+
         internal BehaviorContext(
             ISkeletonController controller,
             SkeletonDefBase def,
@@ -267,16 +307,7 @@ namespace SpriteEvo.Behaviors
             Rot4 facing,
             Action<bool> finishCallback)
         {
-            Controller = controller;
-            Def = def;
-            VariantId = variantId;
-            HostKind = hostKind;
-            Pawn = pawn;
-            Thing = thing ?? pawn;
-            Channel = channel ?? (controller is CompSkeletonBase comp ? comp.Channel : null);
-            IsRestoredFromSave = isRestoredFromSave;
-            Facing = facing;
-            this.finishCallback = finishCallback;
+            shared = new SharedHostData(controller, def, variantId, hostKind, pawn, thing, channel, isRestoredFromSave, facing, finishCallback);
         }
     }
 }

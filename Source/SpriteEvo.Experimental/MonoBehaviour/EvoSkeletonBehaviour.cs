@@ -47,6 +47,8 @@ public class EvoSkeletonBehaviour : MonoBehaviour
     int uploadedVersion;
     bool ownsFilter;
     bool ownsRenderer;
+    bool hasSavedShadowCastingMode;
+    global::RimUnity.Rendering.ShadowCastingMode savedShadowCastingMode;
     bool destroyed;
     bool lastHorizontalWest;
     bool uploadedFlip;
@@ -168,8 +170,22 @@ public class EvoSkeletonBehaviour : MonoBehaviour
                     meshRenderer.shadowCastingMode = global::RimUnity.Rendering.ShadowCastingMode.On;
                 }
             }
+            else if (shadowCaster != null && meshRenderer.shadowCastingMode == global::RimUnity.Rendering.ShadowCastingMode.Off)
+            {
+                savedShadowCastingMode = meshRenderer.shadowCastingMode;
+                hasSavedShadowCastingMode = true;
+                meshRenderer.shadowCastingMode = global::RimUnity.Rendering.ShadowCastingMode.On;
+            }
             mesh = new Mesh { indexFormat = IndexFormat.UInt32 };
             mesh.MarkDynamic();
+        }
+
+        if (current.Model.MeshRender.WriteDepth)
+        {
+            string modelId = current.Model.Id ?? skeletonDefName ?? nameof(EvoSkeletonBehaviour);
+            Log.WarningOnce(
+                $"[SpriteEvo] EvoSkeletonBehaviour('{modelId}') 在 RimUnityMeshRenderer 模式下不支持 writeDepth / depthAlphaCutoff 独立深度遮罩提交；需要一致遮挡请改用 DirectWaylith 模式。",
+                modelId.GetHashCode() ^ 0x41a8c21);
         }
 
         bool flip = ShouldFlip(current);
@@ -341,6 +357,11 @@ public class EvoSkeletonBehaviour : MonoBehaviour
     void DetachMesh()
     {
         if (mesh != null && filter != null && filter.sharedMesh == mesh) filter.sharedMesh = null;
+        if (!ownsRenderer && hasSavedShadowCastingMode && meshRenderer != null)
+        {
+            meshRenderer.shadowCastingMode = savedShadowCastingMode;
+            hasSavedShadowCastingMode = false;
+        }
         uploadedInstance = null;
         uploadedSubmeshCount = 0;
     }

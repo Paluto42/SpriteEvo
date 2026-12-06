@@ -17,9 +17,14 @@ namespace SpriteEvo.UI
         ];
 
         readonly List<int> activeTrackIndices = [];
-        readonly List<TrackEntry> tmpTrackEntries = [];
         readonly List<SkeletonAnimationInfo> cachedAnimations = [];
+        readonly List<string> cachedAnimationDurations = [];
+        readonly List<int> filteredAnimationIndices = [];
         readonly List<SkeletonAnimationEventKey> cachedClipEvents = [];
+
+        SkeletonAnimatorBase cachedAnimationsOwner;
+        SkeletonFacing cachedAnimationsFacing = (SkeletonFacing)255;
+        int cachedAnimationsCount = -1;
 
         SkeletonFacing? previewFacing;
         bool previewLastHorizontalWest;
@@ -70,7 +75,13 @@ namespace SpriteEvo.UI
             previewOffset = Vector2.zero;
             previewZoom = 1f;
             selectedTrack = 0;
+            savedTimeScaleBeforePause = 1f;
             liveWhilePaused = false;
+            cachedAnimationsOwner = null;
+            cachedAnimationsCount = -1;
+            cachedAnimations.Clear();
+            cachedAnimationDurations.Clear();
+            filteredAnimationIndices.Clear();
             cachedEventsAnimName = null;
             cachedEventsOwner = null;
             cachedClipEvents.Clear();
@@ -82,6 +93,7 @@ namespace SpriteEvo.UI
             Rect rect,
             SkelInspectorTarget target,
             SkelInspectorTreePane treePane,
+            ISkeletonInstance preparedInstance,
             List<SkeletonBoneInfo> bones)
         {
             SkelInspectorUi.DrawPanel(rect);
@@ -108,7 +120,7 @@ namespace SpriteEvo.UI
             const float bottomDockHeight = 80f;
             float viewportH = Mathf.Max(160f, inner.height - bottomDockHeight);
             Rect viewportRect = new(inner.x, inner.y, inner.width, viewportH);
-            DrawViewport(viewportRect, target, animator, treePane, bones);
+            DrawViewport(viewportRect, target, animator, treePane, preparedInstance, bones);
 
             float y = viewportRect.yMax + 4f;
             DrawTimelineBar(new Rect(inner.x, y, inner.width, 26f), animator, controller);
@@ -137,6 +149,7 @@ namespace SpriteEvo.UI
             SkelInspectorTarget target,
             SkeletonAnimatorBase animator,
             SkelInspectorTreePane treePane,
+            ISkeletonInstance preparedInstance,
             List<SkeletonBoneInfo> bones)
         {
             Widgets.DrawBoxSolidWithOutline(previewRect, BackgroundSwatches[backgroundIndex], SkelInspectorUi.PanelBorder);
@@ -175,7 +188,7 @@ namespace SpriteEvo.UI
                 boundsFacing = effectiveFacing;
             }
 
-            ISkeletonInstance instance = animator.PrepareGraphicInstance(effectiveFacing);
+            ISkeletonInstance instance = preparedInstance ?? animator.PrepareGraphicInstance(effectiveFacing);
             LastPreparedInstance = instance;
 
             if (current != null && current.type == EventType.Repaint && instance != null)
@@ -351,10 +364,9 @@ namespace SpriteEvo.UI
         {
             SkelInspectorUi.DrawWell(rect);
 
-            tmpTrackEntries.Clear();
-            animator.ReadTrack(selectedTrack, tmpTrackEntries);
-            TrackEntry currentEntry = FindCurrentTrackEntry(tmpTrackEntries);
-            string activeAnim = currentEntry != null && !string.IsNullOrEmpty(currentEntry.animation) ? currentEntry.animation : null;
+            bool hasTrack = controller.TryGetTrackTime(selectedTrack, out float trackTime);
+            string activeAnim = hasTrack ? controller.GetAnimation(selectedTrack) : null;
+            bool trackLoop = hasTrack && controller.GetLoop(selectedTrack);
             float duration = ResolveAnimationDuration(activeAnim, controller);
 
             if (!ReferenceEquals(cachedEventsOwner, animator) || cachedEventsAnimName != activeAnim)
@@ -370,12 +382,12 @@ namespace SpriteEvo.UI
 
             // 顶部信息文字 + 底部可拖拽时间轴进度条（含帧事件标记点）
             Rect infoRect = new(rect.x + 6f, rect.y + 1f, rect.width - 12f, 13f);
-            string leftText = activeAnim != null ? $"T{selectedTrack} · {activeAnim}" : $"T{selectedTrack} · <Idle / Empty>";
+            string leftText = !string.IsNullOrEmpty(activeAnim) ? $"T{selectedTrack} · {activeAnim}" : $"T{selectedTrack} · <Idle / Empty>";
             float displayTime = 0f;
             string rightText = "Pose";
-            if (currentEntry != null && duration > 0.0001f)
+            if (hasTrack && duration > 0.0001f)
             {
-                displayTime = currentEntry.loop ? (currentEntry.trackTime % duration) : Mathf.Min(currentEntry.trackTime, duration);
+                displayTime = trackLoop ? (trackTime % duration) : Mathf.Min(trackTime, duration);
                 rightText = $"{displayTime:0.000} / {duration:0.000}s";
             }
 
@@ -387,7 +399,7 @@ namespace SpriteEvo.UI
             Rect scrubRect = new(rect.x + 6f, rect.y + 15f, rect.width - 12f, 9f);
             Widgets.DrawBoxSolid(new Rect(scrubRect.x, scrubRect.y + 3f, scrubRect.width, 3f), SkelInspectorUi.ControlBg);
 
-            if (currentEntry != null && duration > 0.0001f)
+            if (hasTrack && duration > 0.0001f)
             {
                 float progress = Mathf.Clamp01(displayTime / duration);
                 Widgets.DrawBoxSolid(new Rect(scrubRect.x, scrubRect.y + 3f, scrubRect.width * progress, 3f), SkelInspectorUi.AccentBlue);
@@ -417,12 +429,12 @@ namespace SpriteEvo.UI
                     if (e.type == EventType.MouseDown && e.button == 0 && scrubRect.ExpandedBy(0f, 3f).Contains(e.mousePosition))
                     {
                         scrubbingTimeline = true;
-                        ApplyScrubTime(animator, currentEntry, duration, scrubRect, e.mousePosition.x);
+                        ApplyScrubTime(animator, controller, duration, scrubRect, e.mousePosition.x);
                         e.Use();
                     }
                     else if (e.type == EventType.MouseDrag && scrubbingTimeline)
                     {
-                        ApplyScrubTime(animator, currentEntry, duration, scrubRect, e.mousePosition.x);
+                        ApplyScrubTime(animator, controller, duration, scrubRect, e.mousePosition.x);
                         e.Use();
                     }
                     else if ((e.type == EventType.MouseUp || e.rawType == EventType.MouseUp) && scrubbingTimeline)
@@ -437,12 +449,13 @@ namespace SpriteEvo.UI
             }
         }
 
-        void ApplyScrubTime(SkeletonAnimatorBase animator, TrackEntry currentEntry, float duration, Rect scrubRect, float mouseX)
+        void ApplyScrubTime(SkeletonAnimatorBase animator, ISkeletonController controller, float duration, Rect scrubRect, float mouseX)
         {
             float normalized = Mathf.Clamp01((mouseX - scrubRect.x) / Mathf.Max(1f, scrubRect.width));
-            currentEntry.trackTime = normalized * duration;
-            animator.RestoreTrack(selectedTrack, tmpTrackEntries);
-            animator.Advance(0f);
+            if (controller.SetTrackTime(selectedTrack, normalized * duration))
+            {
+                animator.InvalidatePose();
+            }
         }
 
         void DrawViewportControls(Rect rect, SkelInspectorTarget target, SkeletonAnimatorBase animator, ISkeletonController controller)
@@ -576,9 +589,35 @@ namespace SpriteEvo.UI
             }
         }
 
+        void EnsureAnimationsCache(SkeletonAnimatorBase animator)
+        {
+            int count = animator.GetDataStats().AnimationCount;
+            SkeletonFacing facing = animator.CurrentFacing;
+            if (ReferenceEquals(cachedAnimationsOwner, animator) &&
+                cachedAnimationsCount == count &&
+                cachedAnimationsFacing == facing)
+            {
+                return;
+            }
+
+            cachedAnimationsOwner = animator;
+            cachedAnimationsCount = count;
+            cachedAnimationsFacing = facing;
+            animator.GetAnimations(cachedAnimations);
+            cachedAnimationDurations.Clear();
+            for (int index = 0; index < cachedAnimations.Count; index++)
+            {
+                float dur = cachedAnimations[index].Duration;
+                string durText = dur <= 0.0001f
+                    ? "Pose"
+                    : (dur >= 10f ? $"{dur:0.00}s" : $"{dur:0.000}s");
+                cachedAnimationDurations.Add(durText);
+            }
+        }
+
         void DrawAnimationsPanel(Rect rect, SkelInspectorTarget target, SkeletonAnimatorBase animator, ISkeletonController controller)
         {
-            animator.GetAnimations(cachedAnimations);
+            EnsureAnimationsCache(animator);
             animator.GetActiveTrackIndices(activeTrackIndices);
 
             float y = rect.y;
@@ -648,14 +687,18 @@ namespace SpriteEvo.UI
             bool filtering = !string.IsNullOrWhiteSpace(animSearch);
             string needle = filtering ? animSearch.Trim() : string.Empty;
 
-            int visibleCount = 0;
-            for (int index = 0; index < cachedAnimations.Count; index++)
+            filteredAnimationIndices.Clear();
+            if (filtering)
             {
-                if (!filtering || ContainsIgnoreCase(cachedAnimations[index].Name, needle))
+                for (int index = 0; index < cachedAnimations.Count; index++)
                 {
-                    visibleCount++;
+                    if (ContainsIgnoreCase(cachedAnimations[index].Name, needle))
+                    {
+                        filteredAnimationIndices.Add(index);
+                    }
                 }
             }
+            int visibleCount = filtering ? filteredAnimationIndices.Count : cachedAnimations.Count;
 
             const float rowH = 22f;
             float viewHeight = Mathf.Max(listHeight - 2f, visibleCount * rowH);
@@ -670,19 +713,19 @@ namespace SpriteEvo.UI
             }
             else
             {
-                int rowCursor = 0;
-                for (int index = 0; index < cachedAnimations.Count; index++)
+                int firstRow = Mathf.Max(0, Mathf.FloorToInt(animScrollPos.y / rowH));
+                int lastRow = Mathf.Min(visibleCount - 1, Mathf.CeilToInt((animScrollPos.y + listHeight) / rowH));
+                for (int rowCursor = firstRow; rowCursor <= lastRow; rowCursor++)
                 {
-                    SkeletonAnimationInfo anim = cachedAnimations[index];
-                    if (filtering && !ContainsIgnoreCase(anim.Name, needle)) continue;
-
+                    int animIndex = filtering ? filteredAnimationIndices[rowCursor] : rowCursor;
+                    SkeletonAnimationInfo anim = cachedAnimations[animIndex];
+                    string durText = cachedAnimationDurations[animIndex];
                     Rect rowRect = new(0f, rowCursor * rowH, viewRect.width, rowH);
                     if ((rowCursor & 1) == 1)
                     {
                         Widgets.DrawBoxSolid(rowRect, SkelInspectorUi.RowStripeBg);
                     }
-                    DrawAnimationRow(rowRect, anim, currentTrackAnim == anim.Name, target, animator, controller);
-                    rowCursor++;
+                    DrawAnimationRow(rowRect, anim, durText, currentTrackAnim == anim.Name, target, animator, controller);
                 }
             }
             Widgets.EndScrollView();
@@ -705,20 +748,22 @@ namespace SpriteEvo.UI
                 }
                 else
                 {
-                    for (int index = 0; index < activeTrackIndices.Count; index++)
+                    int firstTrackRow = Mathf.Max(0, Mathf.FloorToInt(trackScrollPos.y / tRowH));
+                    int lastTrackRow = Mathf.Min(activeTrackIndices.Count - 1, Mathf.CeilToInt((trackScrollPos.y + remainH) / tRowH));
+                    for (int index = firstTrackRow; index <= lastTrackRow; index++)
                     {
                         int trackIndex = activeTrackIndices[index];
-                        tmpTrackEntries.Clear();
-                        animator.ReadTrack(trackIndex, tmpTrackEntries);
-                        TrackEntry entry = FindCurrentTrackEntry(tmpTrackEntries);
-                        DrawActiveTrackRow(new Rect(0f, index * tRowH, tView.width, tRowH - 2f), trackIndex, entry, target, animator, controller);
+                        bool hasTime = controller.TryGetTrackTime(trackIndex, out float trackTime);
+                        string trackAnim = hasTime ? controller.GetAnimation(trackIndex) : null;
+                        bool trackLoop = hasTime && controller.GetLoop(trackIndex);
+                        DrawActiveTrackRow(new Rect(0f, index * tRowH, tView.width, tRowH - 2f), trackIndex, hasTime, trackAnim, trackLoop, trackTime, target, animator, controller);
                     }
                 }
                 Widgets.EndScrollView();
             }
         }
 
-        void DrawAnimationRow(Rect rowRect, in SkeletonAnimationInfo anim, bool isActive, SkelInspectorTarget target, SkeletonAnimatorBase animator, ISkeletonController controller)
+        void DrawAnimationRow(Rect rowRect, in SkeletonAnimationInfo anim, string durText, bool isActive, SkelInspectorTarget target, SkeletonAnimatorBase animator, ISkeletonController controller)
         {
             if (isActive)
             {
@@ -753,9 +798,6 @@ namespace SpriteEvo.UI
 
             // 动画时长
             float durW = 56f;
-            string durText = anim.Duration <= 0.0001f
-                ? "Pose"
-                : (anim.Duration >= 10f ? $"{anim.Duration:0.00}s" : $"{anim.Duration:0.000}s");
             SkelInspectorUi.DrawTruncatedLabel(
                 new Rect(addRect.x - durW - 4f, rowRect.y, durW, rowRect.height),
                 durText,
@@ -795,21 +837,30 @@ namespace SpriteEvo.UI
             animator.Advance(0f);
         }
 
-        void DrawActiveTrackRow(Rect rowRect, int trackIndex, TrackEntry currentEntry, SkelInspectorTarget target, SkeletonAnimatorBase animator, ISkeletonController controller)
+        void DrawActiveTrackRow(
+            Rect rowRect,
+            int trackIndex,
+            bool hasTrack,
+            string rawAnimName,
+            bool trackLoop,
+            float trackTime,
+            SkelInspectorTarget target,
+            SkeletonAnimatorBase animator,
+            ISkeletonController controller)
         {
             bool isSelected = trackIndex == selectedTrack;
             Widgets.DrawBoxSolid(rowRect, isSelected ? SkelInspectorUi.RowSelectedBg : SkelInspectorUi.CardBg);
 
-            string animName = currentEntry != null && !string.IsNullOrEmpty(currentEntry.animation)
-                ? currentEntry.animation
+            string animName = hasTrack && !string.IsNullOrEmpty(rawAnimName)
+                ? rawAnimName
                 : "<Empty>";
             float duration = ResolveAnimationDuration(animName, controller);
 
-            if (currentEntry != null && duration > 0.0001f)
+            if (hasTrack && duration > 0.0001f)
             {
-                float displayTime = currentEntry.loop
-                    ? (currentEntry.trackTime % duration)
-                    : Mathf.Min(currentEntry.trackTime, duration);
+                float displayTime = trackLoop
+                    ? (trackTime % duration)
+                    : Mathf.Min(trackTime, duration);
                 float progress = Mathf.Clamp01(displayTime / duration);
                 Widgets.DrawBoxSolid(new Rect(rowRect.x, rowRect.yMax - 2f, rowRect.width * progress, 2f), SkelInspectorUi.AccentBlue);
             }
@@ -826,12 +877,12 @@ namespace SpriteEvo.UI
             }
 
             string timeText = string.Empty;
-            if (currentEntry != null)
+            if (hasTrack)
             {
                 timeText = duration > 0.0001f
-                    ? $"{(currentEntry.loop ? currentEntry.trackTime % duration : Mathf.Min(currentEntry.trackTime, duration)):0.00}/{duration:0.00}s"
+                    ? $"{(trackLoop ? trackTime % duration : Mathf.Min(trackTime, duration)):0.00}/{duration:0.00}s"
                     : "Pose";
-                timeText += currentEntry.loop ? " ↻" : " 1×";
+                timeText += trackLoop ? " ↻" : " 1×";
             }
 
             float timeW = 78f;
@@ -879,15 +930,6 @@ namespace SpriteEvo.UI
                 previewFacing = facing;
                 hasAutoBounds = false;
             }
-        }
-
-        static TrackEntry FindCurrentTrackEntry(List<TrackEntry> entries)
-        {
-            for (int index = 0; index < entries.Count; index++)
-            {
-                if (entries[index].part == TrackPart.Current) return entries[index];
-            }
-            return entries.Count > 0 ? entries[0] : null;
         }
 
         static bool ContainsIgnoreCase(string source, string needle)

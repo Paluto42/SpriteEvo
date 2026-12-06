@@ -19,7 +19,7 @@
 
 - 游戏程序集：`Assembly-CSharp.dll`、`UnityStubs.dll`、`Waylith.dll`
 - RimUnity：`RimUnity.Core.dll`、`RimUnity.dll`
-- SpriteEvo：`SpriteEvo.Base.dll`、`SpriteEvo.Core.dll`、`SpriteEvo.dll`
+- SpriteEvo：`SpriteEvo.dll`
 
 编译产物放在软依赖目录（勿随包分发上述第三方 DLL），并在 `LoadFolders.xml` 中按 `Chezhou.RimUnity` 条件加载：
 
@@ -65,5 +65,6 @@ RimUnity.Assets.TypeResolver.Register(
 关键约束：
 
 - **节点独占**：`RimUnityMeshRenderer` 模式下挂在专用空节点；`OnDestroy()` 会自动释放 `SkeletonAnimatorBase`、自建 `Mesh`、材质与动态添加的组件。
+- **深度遮罩边界**：`writeDepth` 与 `depthAlphaCutoff` 的独立深度遮罩提交仅在 `DirectWaylith` 模式下生效；`RimUnityMeshRenderer` 模式不提交独立深度遮罩通道。
 - **坐标与挂点**：两种模式统一将 Spine `(x, y)` 写入宿主局部 `(x, slotOrder * slotDepth, y)`；`EvoBoneFollower` 挂在子节点上并在 `LateUpdate` 用骨骼完整仿射矩阵变换 `localOffset`（支持镜像与斜切）。
 - **时间轴**：`syncRimWorldTime = true` 时按 `Find.TickManager.TicksThisFrame / 60f` 推进（暂停或主菜单为 `0`）；`false` 时改用 `RimUnity.Time.deltaTime`。

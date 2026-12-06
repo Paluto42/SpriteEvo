@@ -21,12 +21,17 @@ namespace SpriteEvo.Serialization
         public float TimeScale { get; }
 
         public SkeletonDefaults(SpineSkeletonDef def, Thing parent)
-            : this(def, ResolveInitialVariantId(def, parent), ResolveInitialVariantId(def, parent))
+            : this(def, ResolveInitialVariantId(def, parent))
         {
         }
 
         public SkeletonDefaults(SpineSkeletonDef def, Thing parent, string activeVariantId)
             : this(def, ResolveInitialVariantId(def, parent), activeVariantId)
+        {
+        }
+
+        SkeletonDefaults(SkeletonDefBase def, string initialVariantId)
+            : this(def, initialVariantId, initialVariantId)
         {
         }
 

@@ -218,7 +218,7 @@ namespace SpriteEvo.UI
             }
             else if (viewMode == SkelTreeViewMode.Slots)
             {
-                BuildSlotsTabRows(animator, slots);
+                BuildSlotsTabRows(preparedUiInstance, animator, slots);
             }
             else
             {
@@ -399,7 +399,7 @@ namespace SpriteEvo.UI
                 Widgets.DrawBoxSolid(rowRect, SkelInspectorUi.RowHoverBg);
             }
 
-            bool isActive = slot.CurrentAttachment == row.Attachment.Name;
+            bool isActive = row.Attachment.IsActive;
             float x = 22f;
             Rect checkRect = new(x, rowRect.y + 4f, 13f, 13f);
             Widgets.DrawBoxSolid(checkRect, isActive ? SkelInspectorUi.ControlActiveBg : SkelInspectorUi.ControlBg);
@@ -581,7 +581,7 @@ namespace SpriteEvo.UI
             }
         }
 
-        void BuildSlotsTabRows(SkeletonAnimatorBase animator, List<SkeletonSlotInfo> slots)
+        void BuildSlotsTabRows(ISkeletonInstance preparedUiInstance, SkeletonAnimatorBase animator, List<SkeletonSlotInfo> slots)
         {
             visibleRows.Clear();
             bool filtering = !string.IsNullOrWhiteSpace(searchText);
@@ -594,9 +594,16 @@ namespace SpriteEvo.UI
                 bool slotMatched = !filtering || ContainsIgnoreCase(slot.Name, needle) || ContainsIgnoreCase(slot.CurrentAttachment, needle);
 
                 tmpAttachmentInfos.Clear();
-                if (showAttachmentsInSlots && animator != null && !animator.IsDisposed)
+                if (showAttachmentsInSlots)
                 {
-                    animator.GetSlotAttachmentInfos(slot.Name, tmpAttachmentInfos);
+                    if (preparedUiInstance != null)
+                    {
+                        preparedUiInstance.GetSlotAttachmentInfos(slot.Name, tmpAttachmentInfos);
+                    }
+                    else if (animator != null && !animator.IsDisposed)
+                    {
+                        animator.GetSlotAttachmentInfos(slot.Name, tmpAttachmentInfos);
+                    }
                 }
 
                 bool anyAttachmentMatched = false;

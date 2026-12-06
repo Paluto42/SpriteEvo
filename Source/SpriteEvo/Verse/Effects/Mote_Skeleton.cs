@@ -36,6 +36,12 @@ namespace SpriteEvo
         Vector3 followOffset;
         bool followFlip;
         bool followRotation;
+        bool hasLastFollowPose;
+        Vector3 lastFollowWorldPos;
+        bool lastFollowFlipX;
+        float lastFollowRotation;
+        Rot4 lastFollowFacing;
+        bool? detachedFlipOverride;
 
         float elapsedSeconds;
         float fadeOutElapsed;
@@ -65,6 +71,8 @@ namespace SpriteEvo
         public Thing FollowTarget => followTarget;
 
         internal SkeletonAnimatorBase Animator => animator;
+
+        internal bool IsReleased => isReleased;
 
         public event Action<int, string> AnimationCompleted
         {
@@ -147,6 +155,67 @@ namespace SpriteEvo
             Destroy();
         }
 
+        internal void ApplyOverrideSpawnTick(int tick)
+        {
+            ForceSpawnTick(tick);
+            if (isReleased || Destroyed || effectDef == null || animator == null || animator.IsDisposed || Find.TickManager == null)
+            {
+                return;
+            }
+
+            int ageTicks = Find.TickManager.TicksGame - tick;
+            if (ageTicks <= 0) return;
+
+            float ageSeconds = ageTicks / 60f;
+            elapsedSeconds += ageSeconds;
+            exactRotation += rotationRate * ageSeconds;
+
+            isUpdating = true;
+            try
+            {
+                animator.Advance(ageSeconds);
+            }
+            finally
+            {
+                isUpdating = false;
+            }
+
+            if (isReleased || Destroyed) return;
+
+            float solidDuration = solidTimeOverride >= 0f ? solidTimeOverride : effectDef.solidTime;
+            if (solidDuration >= 0f)
+            {
+                float activeSpan = effectDef.fadeInTime + solidDuration;
+                if (elapsedSeconds >= activeSpan)
+                {
+                    float fadeElapsed = elapsedSeconds - activeSpan;
+                    if (!skipFadeOut && effectDef.fadeOutTime > 0.0001f && fadeElapsed < effectDef.fadeOutTime)
+                    {
+                        fadingOut = true;
+                        fadeOutElapsed = fadeElapsed;
+                    }
+                    else
+                    {
+                        Destroy();
+                    }
+                    return;
+                }
+            }
+
+            if (finishRequested || (pendingComplete && effectDef.destroyOnComplete))
+            {
+                if (!skipFadeOut && effectDef.fadeOutTime > 0.0001f)
+                {
+                    fadingOut = true;
+                    fadeOutElapsed = 0f;
+                }
+                else
+                {
+                    Destroy();
+                }
+            }
+        }
+
         public override void DeSpawn(DestroyMode mode = DestroyMode.Vanish)
         {
             ReleaseInstance();
@@ -200,11 +269,11 @@ namespace SpriteEvo
                     behaviorRunner?.NotifyFacingChanged(facing);
                     if (!isReleased && !Destroyed)
                     {
-                        animator.Advance(clampedDt);
-                    }
-                    if (!isReleased && !Destroyed)
-                    {
                         behaviorRunner?.Tick(clampedDt);
+                    }
+                    if (!isReleased && !Destroyed && animator != null && !animator.IsDisposed)
+                    {
+                        animator.Advance(clampedDt);
                     }
                 }
                 finally
@@ -592,6 +661,11 @@ namespace SpriteEvo
 
         bool IAnimationWaitTarget.CanWaitForAnimation => CanControlMainThread;
 
+        string IAnimationWaitTarget.NormalizeAnimationName(string animationName)
+        {
+            return CanControlMainThread ? animator.NormalizeAnimationName(animationName) : animationName;
+        }
+
         bool CanControlMainThread => UnityData.IsInMainThread && !isReleased && !Destroyed && animator != null && !animator.IsDisposed;
 
         public static Mote_Skeleton CreateAndSpawn(SpineEffectDef effectDef, Map map, in EffectSpawnOptions options)
@@ -600,21 +674,27 @@ namespace SpriteEvo
 
             Thing target = options.AttachTarget;
             Vector3 worldPos = options.WorldPosition;
+            EffectSpawnOptions resolvedOptions = options;
             if (target != null)
             {
                 if (target.Destroyed || !target.Spawned) return null;
 
                 map ??= target.Map;
+                Vector3 anchor = SkeletonUtil.TryResolveEffectAnchor(target, options.BoneChannel, options.BoneName, options.AttachPoint, out Vector3 resolved)
+                    ? resolved
+                    : target.DrawPos;
                 if (!options.HasWorldPosition)
                 {
-                    Vector3 anchor = SkeletonUtil.TryResolveEffectAnchor(target, options.BoneChannel, options.BoneName, options.AttachPoint, out Vector3 resolved)
-                        ? resolved
-                        : target.DrawPos;
                     worldPos = anchor + options.AttachOffset;
+                }
+                else if (options.AttachOffset == Vector3.zero)
+                {
+                    // 同时传 AttachTarget 与显式 WorldPosition 且未指定 AttachOffset 时，将出生位置换算为相对锚点偏移以免首帧跳回锚点。
+                    resolvedOptions = options with { AttachOffset = worldPos - anchor };
                 }
             }
 
-            return SpawnAtResolvedPosition(effectDef, map, worldPos, in options);
+            return SpawnAtResolvedPosition(effectDef, map, worldPos, in resolvedOptions);
         }
 
         internal static Mote_Skeleton SpawnAtResolvedPosition(SpineEffectDef effectDef, Map map, Vector3 worldPos, in EffectSpawnOptions options)
@@ -699,7 +779,7 @@ namespace SpriteEvo
 
         bool InitializeSkeleton(string animationOverride, bool? loopOverride)
         {
-            if (!EvoRuntime.Hosts.TryCreateAnimator(effectDef, activeVariantId, !effectDef.HasVariants, out SkeletonAnimatorBase createdAnimator))
+            if (!EvoRuntime.Hosts.TryCreateAnimator(effectDef, activeVariantId, true, out SkeletonAnimatorBase createdAnimator))
             {
                 return false;
             }
@@ -716,7 +796,18 @@ namespace SpriteEvo
             if (!string.IsNullOrEmpty(animationOverride))
             {
                 bool targetLoop = loopOverride ?? effectDef.ResolveLoop(activeVariantId);
-                animator.SetAnimation(0, animationOverride, targetLoop);
+                if (!animator.SetAnimation(0, animationOverride, targetLoop))
+                {
+                    Log.WarningOnce(
+                        $"[SpriteEvo] Animation '{animationOverride}' not found on SpineEffectDef '{effectDef.defName}'; effect spawn aborted.",
+                        Gen.HashCombine(effectDef.shortHash, animationOverride.GetHashCode()));
+                    ReleaseInstance();
+                    if (!Destroyed)
+                    {
+                        Destroy();
+                    }
+                    return false;
+                }
             }
             else if (loopOverride.HasValue && !string.IsNullOrEmpty(animator.CurrentAnimation) && animator.CurrentLoop != loopOverride.Value)
             {
@@ -762,6 +853,24 @@ namespace SpriteEvo
                 return false;
             }
 
+            // 无固定寿命、依赖播完销毁且行为未开播或请求结束时拒绝登记，避免留下永不结束的特效实例。
+            if (effectDef.solidTime < 0f &&
+                effectDef.destroyOnComplete &&
+                string.IsNullOrEmpty(animator.CurrentAnimation) &&
+                !finishRequested &&
+                !fadingOut)
+            {
+                Log.WarningOnce(
+                    $"[SpriteEvo] SpineEffectDef '{effectDef.defName}' has no active track-0 animation and no solidTime/finish source; effect spawn aborted.",
+                    effectDef.shortHash ^ 0x51e7e11);
+                ReleaseInstance();
+                if (!Destroyed)
+                {
+                    Destroy();
+                }
+                return false;
+            }
+
             if (finishRequested && !fadingOut)
             {
                 fadingOut = true;
@@ -786,15 +895,35 @@ namespace SpriteEvo
                     return false;
                 }
 
-                // 脱离跟随目标时把附着高度偏移迁回 yOffset，防止后续按非附着路径绘制时高度突变。
-                yOffset += followOffset.y;
+                // 保留式脱离跟随目标时固化最后一次有效的世界姿态（位置、高度、朝向、旋转、镜像），避免脱离帧跳变。
+                if (hasLastFollowPose)
+                {
+                    exactPosition = lastFollowWorldPos;
+                    yOffset = lastFollowWorldPos.y - (effectDef.altitudeLayer.AltitudeFor() + effectDef.altitudeOffset + yFightingOffset);
+                    exactRotation = lastFollowRotation;
+                    Rotation = lastFollowFacing;
+                    detachedFlipOverride = lastFollowFlipX;
+                }
+                else
+                {
+                    yOffset += followOffset.y;
+                }
                 followOffset = Vector3.zero;
                 followTarget = null;
                 return true;
             }
 
-            if (TryResolveFollowPosition(out Vector3 targetPos, out _, out _, out _))
+            if (TryResolveFollowPosition(out Vector3 targetPos, out bool resolvedFlipX, out float resolvedRotation, out bool hasBoneAltitude))
             {
+                float resolvedY = hasBoneAltitude
+                    ? targetPos.y + effectDef.altitudeOffset + yOffset + yFightingOffset
+                    : effectDef.altitudeLayer.AltitudeFor() + effectDef.altitudeOffset + yOffset + yFightingOffset + followOffset.y;
+                lastFollowWorldPos = new Vector3(targetPos.x, resolvedY, targetPos.z);
+                lastFollowFlipX = resolvedFlipX;
+                lastFollowRotation = resolvedRotation;
+                lastFollowFacing = ResolveLogicalFacing();
+                hasLastFollowPose = true;
+
                 exactPosition = targetPos;
                 IntVec3 cell = targetPos.ToIntVec3();
                 if (Spawned && Map != null)
@@ -836,15 +965,26 @@ namespace SpriteEvo
                     return false;
                 }
 
-                if (!hasBoneAltitude)
+                if (hasBoneAltitude)
+                {
+                    // 骨骼挂点高度优先于绝对层级，但仍叠加特效独立高度偏移与实例防闪烁偏移。
+                    worldPos.y += effectDef.altitudeOffset + yOffset + yFightingOffset;
+                }
+                else
                 {
                     worldPos.y = baseAltitude + followOffset.y;
                 }
+
+                lastFollowWorldPos = worldPos;
+                lastFollowFlipX = resolvedFlipX;
+                lastFollowRotation = resolvedRotation;
+                lastFollowFacing = renderFacing;
+                hasLastFollowPose = true;
             }
             else
             {
                 worldPos = new Vector3(exactPosition.x, baseAltitude, exactPosition.z);
-                resolvedFlipX = GetEffectiveFlipX(renderFacing);
+                resolvedFlipX = detachedFlipOverride ?? GetEffectiveFlipX(renderFacing);
                 resolvedRotation = exactRotation;
             }
 
@@ -921,7 +1061,8 @@ namespace SpriteEvo
 
         Rot4 ResolveLogicalFacing()
         {
-            if (followTarget != null && followFlip && !followTarget.Destroyed && followTarget.Spawned)
+            // 跟随目标存在时朝向始终跟随目标，FollowFlip 仅控制水平镜像而不把多向动画切回 Mote 自身朝向。
+            if (followTarget != null && !followTarget.Destroyed && followTarget.Spawned)
             {
                 return followTarget.Rotation;
             }
@@ -970,6 +1111,69 @@ namespace SpriteEvo
 
             behaviorRunner?.NotifyAnimationEvent(in eventData);
             SafeEventDispatch.Invoke(eventDataHandlers, nameof(Mote_Skeleton), in eventData);
+        }
+
+        internal void RefreshForLiveDefEdit(bool structural)
+        {
+            if (!UnityData.IsInMainThread || isReleased || Destroyed || effectDef == null) return;
+
+            Rot4 logicalFacing = ResolveLogicalFacing();
+            UpdateHorizontalFacing(logicalFacing);
+            if (!structural || animator == null || animator.IsDisposed) return;
+
+            if (!EvoRuntime.Hosts.TryCreateAnimator(effectDef, activeVariantId, false, out SkeletonAnimatorBase nextAnimator))
+            {
+                return;
+            }
+
+            SkeletonAnimatorBase previousAnimator = animator;
+            bool committed = false;
+            try
+            {
+                nextAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(logicalFacing));
+                if (!string.IsNullOrEmpty(previousAnimator.CurrentSkin))
+                {
+                    nextAnimator.SetSkin(previousAnimator.CurrentSkin);
+                }
+                nextAnimator.SetTimeScale(previousAnimator.TimeScale);
+                nextAnimator.SetColor(previousAnimator.Color);
+                nextAnimator.SetFlipX(previousAnimator.FlipX);
+                nextAnimator.SetPhysicsWind(previousAnimator.PhysicsWind);
+                nextAnimator.SetPhysicsGravity(previousAnimator.PhysicsGravity);
+                nextAnimator.SetPhysicsMixScale(previousAnimator.PhysicsMixScale);
+                SkeletonCompState.MigrateTracks(previousAnimator, nextAnimator, effectDef, activeVariantId);
+
+                if (isReleased || Destroyed || !ReferenceEquals(animator, previousAnimator)) return;
+
+                previousAnimator.AnimationCompleted -= HandleAnimationCompleted;
+                previousAnimator.AnimationEvent -= HandleAnimationEvent;
+                previousAnimator.AnimationEventData -= HandleAnimationEventData;
+                nextAnimator.AnimationCompleted += HandleAnimationCompleted;
+                nextAnimator.AnimationEvent += HandleAnimationEvent;
+                nextAnimator.AnimationEventData += HandleAnimationEventData;
+
+                animator = nextAnimator;
+                committed = true;
+                if (effectDef.physics != null && effectDef.physics.worldMotion)
+                {
+                    SyncWorldMotion(logicalFacing);
+                }
+            }
+            finally
+            {
+                if (committed)
+                {
+                    previousAnimator.Dispose();
+                    SkeletonControllerExtensions.CancelUnmigratedWaitersForController(this);
+                }
+                else
+                {
+                    nextAnimator.AnimationCompleted -= HandleAnimationCompleted;
+                    nextAnimator.AnimationEvent -= HandleAnimationEvent;
+                    nextAnimator.AnimationEventData -= HandleAnimationEventData;
+                    nextAnimator.Dispose();
+                }
+            }
         }
 
         void ReleaseInstance()

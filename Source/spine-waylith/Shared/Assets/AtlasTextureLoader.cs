@@ -55,7 +55,6 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
         public int Width;
         public int Height;
         public bool IsOpaque;
-        public bool PremultipliedAlpha;
 
         public TextureFilter MagFilter;
         public TextureFilter MinFilter;
@@ -81,6 +80,18 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
     public void SetPageAlpha(string page, bool pma)
     {
         pageAlpha[page] = pma;
+    }
+
+    public long GetPendingUploadBytes()
+    {
+        long total = 0;
+        for (int index = 0; index < pendingUploads.Count; index++)
+        {
+            PendingPageUpload upload = pendingUploads[index];
+            if (upload.Rgba != null) total += upload.Rgba.Length;
+            if (upload.Encoded != null) total += upload.Encoded.Length;
+        }
+        return total;
     }
 
     public void Load(AtlasPage page, string path)
@@ -131,7 +142,6 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
             Width = width,
             Height = height,
             IsOpaque = isOpaque,
-            PremultipliedAlpha = pma,
             MagFilter = page.magFilter,
             MinFilter = page.minFilter,
             UWrap = page.uWrap,
@@ -173,15 +183,14 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
                 if (upload.UWrap != upload.VWrap)
                 {
                     Log.WarningOnce(
-                        $"[SpriteEvo] Atlas page '{upload.TexturePath}' has mismatched U/V wrap modes ({upload.UWrap}/{upload.VWrap}); Waylith uses a single wrap mode.",
+                        $"[SpriteEvo] Atlas page '{upload.TexturePath}' has mismatched U/V wrap modes ({upload.UWrap}/{upload.VWrap}); Waylith uses a single wrap mode, applying UWrap ({upload.UWrap}).",
                         upload.TexturePath.GetHashCode() ^ 0x51e7a02);
                 }
-                texture.wrapModeU = GetWrapMode(upload.UWrap);
-                texture.wrapModeV = GetWrapMode(upload.VWrap);
+                texture.wrapMode = GetWrapMode(upload.UWrap);
                 texture.CoreTexture.TrackerName = upload.TexturePath;
                 texture.CoreTexture.Opaque = isOpaque;
                 texture.CoreTexture.ReplaceCpuData(width, height, LoadedTextureFormat.Rgba32, [rgba], mipCount, false, false);
-                texture.CoreTexture.CpuData.AlphaIsPremultiplied = upload.PremultipliedAlpha;
+                texture.CoreTexture.CpuData.AlphaIsPremultiplied = upload.Handle.PremultipliedAlpha;
                 // updateMipmaps=false 交由 Waylith GPU Compute Mipmapper 生成多级 mip
                 // makeNoLongerReadable=true 上传后立即释放 CPU 像素副本
                 texture.CoreTexture.Apply(false, true);

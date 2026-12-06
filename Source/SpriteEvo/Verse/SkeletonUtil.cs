@@ -67,7 +67,7 @@ namespace SpriteEvo
             if (!UnityData.IsInMainThread || def == null) return false;
             if (!def.TryResolveTargetVariantId(variantId, null, out string resolvedVariant)) return false;
 
-            return EvoRuntime.Hosts.TryCreateAnimator(def, resolvedVariant, !def.HasVariants, out animator);
+            return EvoRuntime.Hosts.TryCreateAnimator(def, resolvedVariant, true, out animator);
         }
 
         /// <summary>基于共享资产池从 SkeletonModel 创建独立动画器（调用方负责在不再使用时调用 Dispose）。</summary>
@@ -240,7 +240,7 @@ namespace SpriteEvo
             return SkeletonHostUtil.TryResolveAnchor(target, null, channel, boneName, attachPoint, out anchor, out _, out _);
         }
 
-        [PublicApi("0.1.0", ApiStability.Experimental)]
+        [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
         public static void GetActiveHandles(List<SkeletonHandle> results)
         {
             EvoRuntime.Hosts.GetActiveHandles(results);

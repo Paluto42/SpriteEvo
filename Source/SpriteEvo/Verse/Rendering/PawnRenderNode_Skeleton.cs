@@ -2,7 +2,9 @@ using SpriteEvo.HarmonyPatches;
 using SpriteEvo.Rendering;
 using SpriteEvo.Runtime;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using UnityEngine;
 using Verse;
@@ -11,14 +13,24 @@ namespace SpriteEvo
 {
     public class PawnRenderNode_Skeleton : PawnRenderNode
     {
+        static readonly MethodInfo BasePrepareRequestsMethod = typeof(PawnRenderNode_Skeleton).GetMethod(
+            nameof(PrepareRequests),
+            BindingFlags.Instance | BindingFlags.Public,
+            null,
+            [typeof(List<PawnGraphicDrawRequest>), typeof(int), typeof(PawnDrawParms)],
+            null);
+        static readonly ConcurrentDictionary<Type, bool> legacyPrepareOverrideCache = new();
+
         readonly CompSkeletonPawn comp;
+        readonly bool usesLegacyPrepareRequests;
         Rot4 facing;
         bool appendedThisPreDraw;
 
         public PawnRenderNode_Skeleton(Pawn pawn, PawnRenderNodeProperties properties, PawnRenderTree tree, CompSkeletonPawn comp) : base(pawn, properties, tree)
         {
             this.comp = comp;
-            Patch_PawnRenderTree.MarkTreeHasSkeletonNode(tree);
+            usesLegacyPrepareRequests = HasLegacyPrepareRequestsOverride(GetType());
+            Patch_PawnRenderTree.MarkTreeHasSkeletonNode(tree, this, usesLegacyPrepareRequests);
             comp?.RegisterRenderNodeIfUnset(this);
         }
 
@@ -28,7 +40,24 @@ namespace SpriteEvo
         public SkeletonMapMeshes PreparedMeshes { get; internal set; }
         public int PreparedMeshRevision { get; internal set; } = -1;
         public SkeletonRenderEffect PreparedEffect { get; internal set; }
-        internal RenderNodeSkipFlags LastAppliedTreeSkipFlags { get; set; }
+        internal Rot4 ResolvedFacing => facing;
+        internal bool UsesLegacyPrepareRequests => usesLegacyPrepareRequests;
+
+        static bool HasLegacyPrepareRequestsOverride(Type nodeType)
+        {
+            if (nodeType == typeof(PawnRenderNode_Skeleton)) return false;
+
+            return legacyPrepareOverrideCache.GetOrAdd(nodeType, static type =>
+            {
+                MethodInfo method = type.GetMethod(
+                    nameof(PrepareRequests),
+                    BindingFlags.Instance | BindingFlags.Public,
+                    null,
+                    [typeof(List<PawnGraphicDrawRequest>), typeof(int), typeof(PawnDrawParms)],
+                    null);
+                return method != null && method != BasePrepareRequestsMethod;
+            });
+        }
 
         internal bool ConsumeAppendedFlag()
         {
@@ -45,6 +74,22 @@ namespace SpriteEvo
                 ? skeletonWorker.ResolveDrawFacing(this, parms)
                 : parms.facing;
             requests.Add(new PawnGraphicDrawRequest(this));
+        }
+
+        internal void ClearPreparedDrawState()
+        {
+            PreparedAnimator = null;
+            PreparedMeshes = null;
+            PreparedMeshRevision = -1;
+            PreparedEffect = SkeletonRenderEffect.None;
+        }
+
+        internal void SetPreparedDrawState(SkeletonAnimatorBase animator, SkeletonMapMeshes meshes, SkeletonRenderEffect effect)
+        {
+            PreparedAnimator = animator;
+            PreparedMeshes = meshes;
+            PreparedMeshRevision = meshes != null ? meshes.UploadRevision : -1;
+            PreparedEffect = effect;
         }
 
         public virtual int PrepareRequests(List<PawnGraphicDrawRequest> requests, int start, PawnDrawParms parms)
@@ -124,7 +169,7 @@ namespace SpriteEvo
                     Material outlineMat = meshes.GetOutlineMaterial(index);
                     if (outlineMat == null) continue;
 
-                    requests[writeIndex++] = new PawnGraphicDrawRequest(this, meshes.GetMesh(index), outlineMat)
+                    requests[writeIndex++] = new PawnGraphicDrawRequest(this, meshes.GetOutlineMesh(index), outlineMat)
                     {
                         preDrawnComputedMatrix = matrix
                     };
@@ -152,18 +197,7 @@ namespace SpriteEvo
             }
             if (writeIndex < start + required)
             {
-                if (writeIndex == start)
-                {
-                    requests[start] = new PawnGraphicDrawRequest(this, null, null)
-                    {
-                        preDrawnComputedMatrix = matrix
-                    };
-                    writeIndex = start + 1;
-                }
-                if (writeIndex < start + required)
-                {
-                    requests.RemoveRange(writeIndex, start + required - writeIndex);
-                }
+                requests.RemoveRange(writeIndex, start + required - writeIndex);
             }
             return writeIndex;
         }

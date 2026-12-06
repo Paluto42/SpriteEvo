@@ -23,14 +23,16 @@ namespace SpriteEvo.Threading
 
             public WaitKind Kind;
             public TaskCompletion<bool> Source;
+            public EvoTaskLoop OwnerLoop;
             public int OwnerThread;
 
             public CancellationToken Cancellation;
             public CancellationTokenRegistration Registration;
             public Exception Error;
 
-            public float RemainingSeconds;
-            public int RemainingTicks;
+            public double RemainingSeconds;
+            public long RemainingTicks;
+            public long EnqueueEpoch;
             public Func<bool> Predicate;
             public EvoTaskState State;
             public string TimerKey;
@@ -44,12 +46,14 @@ namespace SpriteEvo.Threading
             {
                 Registration.Dispose();
                 Registration = default;
+                OwnerLoop = null;
                 Cancellation = default;
                 Error = null;
                 Source = default;
                 OwnerThread = 0;
-                RemainingSeconds = 0f;
-                RemainingTicks = 0;
+                RemainingSeconds = 0.0;
+                RemainingTicks = 0L;
+                EnqueueEpoch = 0L;
                 Predicate = null;
                 State = null;
                 TimerKey = null;
@@ -71,13 +75,18 @@ namespace SpriteEvo.Threading
         bool ticking;
         bool disposed;
         bool canceled;
+        volatile bool stopRequested;
+        int cancelPending;
+        long currentEpoch;
+        long activeTickEpoch;
+        bool hasActiveTickEpoch;
 
         public CancellationToken LifetimeToken
         {
             get
             {
                 EnsureOwnerThread();
-                if (canceled) return lifecycleCts?.Token ?? new CancellationToken(true);
+                if (canceled || stopRequested) return lifecycleCts?.Token ?? new CancellationToken(true);
 
                 lifecycleCts ??= new CancellationTokenSource();
 
@@ -130,12 +139,17 @@ namespace SpriteEvo.Threading
 
         public EvoTask DelayTicks(int ticks, CancellationToken cancellationToken)
         {
+            return DelayTicks((long)ticks, cancellationToken);
+        }
+
+        internal EvoTask DelayTicks(long ticks, CancellationToken cancellationToken)
+        {
             EnsureOwnerThread();
-            if (TryGetCanceled(cancellationToken, out EvoTask canceled)) return canceled;
+            if (TryGetCanceled(cancellationToken, out EvoTask canceledTask)) return canceledTask;
 
-            if (ticks <= 0) return EvoTask.CompletedTask;
+            if (ticks <= 0L) return EvoTask.CompletedTask;
 
-            return Enqueue(WaitKind.DelayTicks, 0f, ticks, null, null, null, cancellationToken);
+            return Enqueue(WaitKind.DelayTicks, 0.0, ticks, null, null, null, cancellationToken);
         }
 
         public EvoTask Delay(EvoTaskState state, string timerKey, float defaultSeconds)
@@ -143,14 +157,25 @@ namespace SpriteEvo.Threading
             return Delay(state, timerKey, defaultSeconds, CancellationToken.None);
         }
 
-        // 同一 timerKey 仅允许单个等待者；取消在下次 Tick 时交付。
+        // 同一 timerKey 仅允许单个活跃等待者；取消在下次推进或暂停清理时交付。
         public EvoTask Delay(EvoTaskState state, string timerKey, float defaultSeconds, CancellationToken cancellationToken)
         {
             EnsureOwnerThread();
             ArgumentNullException.ThrowIfNull(state);
             ArgumentException.ThrowIfNullOrEmpty(timerKey);
             if (!float.IsFinite(defaultSeconds)) throw new ArgumentOutOfRangeException(nameof(defaultSeconds));
-            if (TryGetCanceled(cancellationToken, out EvoTask canceled)) return canceled;
+            if (TryGetCanceled(cancellationToken, out EvoTask canceledTask)) return canceledTask;
+
+            for (int index = 0; index < entries.Count; index++)
+            {
+                WaitEntry existing = entries[index];
+                if (!existing.Cancellation.IsCancellationRequested &&
+                    ReferenceEquals(existing.State, state) &&
+                    string.Equals(existing.TimerKey, timerKey, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException($"Timer key '{timerKey}' is already active on this EvoTaskState.");
+                }
+            }
 
             float remaining = state.GetRemaining(timerKey, defaultSeconds);
             if (!float.IsFinite(remaining) || remaining <= 0f)
@@ -160,7 +185,7 @@ namespace SpriteEvo.Threading
             }
 
             state.SetRemaining(timerKey, remaining);
-            return Enqueue(WaitKind.Delay, remaining, 0, null, state, timerKey, cancellationToken);
+            return Enqueue(WaitKind.Delay, remaining, 0L, null, state, timerKey, cancellationToken);
         }
 
         public EvoTask WaitUntil(Func<bool> predicate)
@@ -182,15 +207,74 @@ namespace SpriteEvo.Threading
             return Enqueue(WaitKind.WaitUntil, 0f, 0, predicate, null, null, cancellationToken);
         }
 
+        // 可在后台线程标记停用，阻断新注册与推进，由创建线程稍后完成 CancelAll / Dispose。
+        internal void RequestStop()
+        {
+            stopRequested = true;
+            MarkCancellationPending();
+        }
+
+        internal void MarkCancellationPending()
+        {
+            Interlocked.Exchange(ref cancelPending, 1);
+        }
+
+        // 在原版 Tick 开始时固定本 Tick 可推进的等待批次，防止同 Tick 内新挂的 NextTick / DelayTicks(1) 被当场恢复。
+        internal void BeginTick()
+        {
+            EnsureOwnerThread();
+            activeTickEpoch = currentEpoch;
+            currentEpoch++;
+            hasActiveTickEpoch = true;
+        }
+
+        // 游戏暂停时不推进游戏时钟，仅在主渲染帧交付后台取消并摘除已取消的等待项；无取消时跳过全表扫描。
+        internal void PumpCancellations()
+        {
+            EnsureOwnerThread();
+            if (ticking || entries.Count == 0) return;
+            if (!canceled && !stopRequested && Interlocked.Exchange(ref cancelPending, 0) == 0) return;
+
+            List<WaitEntry> ready = null;
+            for (int index = entries.Count - 1; index >= 0; index--)
+            {
+                WaitEntry entry = entries[index];
+                if (canceled || stopRequested || entry.Cancellation.IsCancellationRequested)
+                {
+                    ready ??= RentBatch();
+                    ready.Add(entry);
+                    entries.RemoveAt(index);
+                }
+            }
+            if (ready == null) return;
+
+            ready.Reverse();
+            ticking = true;
+            try
+            {
+                CancellationToken cancelToken = canceled || stopRequested ? LifetimeToken : default;
+                FinishBatch(ready, cancelToken);
+            }
+            finally
+            {
+                ticking = false;
+                ReturnBatch(ready);
+            }
+        }
+
         public void Tick(float deltaSeconds)
         {
             EnsureOwnerThread();
-            if (ticking || canceled || entries.Count == 0 || !float.IsFinite(deltaSeconds) || deltaSeconds < 0f)
+            bool useEpochFence = hasActiveTickEpoch;
+            long maxEligibleEpoch = activeTickEpoch;
+            hasActiveTickEpoch = false;
+
+            if (ticking || canceled || stopRequested || entries.Count == 0 || !float.IsFinite(deltaSeconds) || deltaSeconds < 0f)
             {
                 return;
             }
 
-            // 只扫描本帧开始前已挂起的项，续体中新加入的 Delay / NextTick 留在下一帧推进，避免同帧重入死循环。
+            // 只扫描本批次截止前已挂起的项，续体或同 Tick 内新加入的 Delay / NextTick 留在下一帧推进。
             List<WaitEntry> pending = RentBatch();
             List<WaitEntry> ready = RentBatch();
             ticking = true;
@@ -198,43 +282,53 @@ namespace SpriteEvo.Threading
             entries.Clear();
             try
             {
+                double delta = deltaSeconds;
                 foreach (WaitEntry entry in pending)
                 {
-                    bool finished = canceled || entry.Cancellation.IsCancellationRequested;
-                    if (!finished)
+                    if (canceled || stopRequested || entry.Cancellation.IsCancellationRequested)
                     {
-                        try
-                        {
-                            switch (entry.Kind)
-                            {
-                                case WaitKind.Delay:
-                                    entry.RemainingSeconds -= deltaSeconds;
-                                    finished = entry.RemainingSeconds <= 0f;
-                                    if (!finished)
-                                    {
-                                        entry.State?.SetRemaining(entry.TimerKey, entry.RemainingSeconds);
-                                    }
-                                    break;
-                                case WaitKind.DelayTicks:
-                                    entry.RemainingTicks--;
-                                    finished = entry.RemainingTicks <= 0;
-                                    break;
-                                case WaitKind.WaitUntil:
-                                    finished = entry.Predicate();
-                                    break;
-                                default:
-                                    finished = true;
-                                    break;
-                            }
-                        }
-                        catch (Exception exception)
-                        {
-                            entry.Error = exception;
-                            finished = true;
-                        }
+                        ready.Add(entry);
+                        continue;
                     }
 
-                    if (finished || canceled || entry.Cancellation.IsCancellationRequested)
+                    if (useEpochFence && entry.EnqueueEpoch > maxEligibleEpoch)
+                    {
+                        entries.Add(entry);
+                        continue;
+                    }
+
+                    bool finished;
+                    try
+                    {
+                        switch (entry.Kind)
+                        {
+                            case WaitKind.Delay:
+                                entry.RemainingSeconds -= delta;
+                                finished = entry.RemainingSeconds <= 0.0;
+                                if (!finished)
+                                {
+                                    entry.State?.SetRemaining(entry.TimerKey, (float)entry.RemainingSeconds);
+                                }
+                                break;
+                            case WaitKind.DelayTicks:
+                                entry.RemainingTicks--;
+                                finished = entry.RemainingTicks <= 0L;
+                                break;
+                            case WaitKind.WaitUntil:
+                                finished = entry.Predicate();
+                                break;
+                            default:
+                                finished = true;
+                                break;
+                        }
+                    }
+                    catch (Exception exception)
+                    {
+                        entry.Error = exception;
+                        finished = true;
+                    }
+
+                    if (finished || canceled || stopRequested || entry.Cancellation.IsCancellationRequested)
                     {
                         ready.Add(entry);
                     }
@@ -244,7 +338,8 @@ namespace SpriteEvo.Threading
                     }
                 }
 
-                FinishBatch(ready);
+                CancellationToken cancelToken = canceled || stopRequested ? LifetimeToken : default;
+                FinishBatch(ready, cancelToken);
             }
             finally
             {
@@ -254,14 +349,14 @@ namespace SpriteEvo.Threading
             }
         }
 
-        void FinishBatch(List<WaitEntry> batch)
+        void FinishBatch(List<WaitEntry> batch, CancellationToken batchCancelToken)
         {
             List<Exception> errors = null;
             foreach (WaitEntry entry in batch)
             {
                 try
                 {
-                    Finish(entry);
+                    Finish(entry, batchCancelToken);
                 }
                 catch (Exception exception)
                 {
@@ -275,13 +370,16 @@ namespace SpriteEvo.Threading
             }
         }
 
-        void Finish(WaitEntry entry)
+        void Finish(WaitEntry entry, CancellationToken batchCancelToken)
         {
             try
             {
-                if (canceled || entry.Cancellation.IsCancellationRequested)
+                if (canceled || stopRequested || entry.Cancellation.IsCancellationRequested)
                 {
-                    entry.Source.TrySetCanceled(canceled ? LifetimeToken : entry.Cancellation);
+                    CancellationToken token = (canceled || stopRequested)
+                        ? (batchCancelToken.IsCancellationRequested ? batchCancelToken : LifetimeToken)
+                        : entry.Cancellation;
+                    entry.Source.TrySetCanceled(token);
                 }
                 else if (entry.Error != null)
                 {
@@ -305,6 +403,8 @@ namespace SpriteEvo.Threading
             if (canceled) return;
 
             canceled = true;
+            stopRequested = true;
+            Interlocked.Exchange(ref cancelPending, 0);
             AggregateException callbackError = null;
             try
             {
@@ -315,12 +415,14 @@ namespace SpriteEvo.Threading
                 callbackError = exception;
             }
 
+            // 固定本批取消令牌，避免首个续体重入 Dispose 后导致后续等待拿到不同的取消令牌。
+            CancellationToken cancelToken = LifetimeToken;
             List<WaitEntry> pending = RentBatch();
             try
             {
                 pending.AddRange(entries);
                 entries.Clear();
-                FinishBatch(pending);
+                FinishBatch(pending, cancelToken);
             }
             finally
             {
@@ -353,7 +455,7 @@ namespace SpriteEvo.Threading
 
         bool TryGetCanceled(CancellationToken cancellationToken, out EvoTask canceledTask)
         {
-            if (canceled)
+            if (canceled || stopRequested)
             {
                 canceledTask = EvoTask.FromCanceled(LifetimeToken);
                 return true;
@@ -369,7 +471,7 @@ namespace SpriteEvo.Threading
             return false;
         }
 
-        EvoTask Enqueue(WaitKind kind, float remainingSeconds, int remainingTicks, Func<bool> predicate, EvoTaskState taskState, string timerKey, CancellationToken cancellationToken)
+        EvoTask Enqueue(WaitKind kind, double remainingSeconds, long remainingTicks, Func<bool> predicate, EvoTaskState taskState, string timerKey, CancellationToken cancellationToken)
         {
             TaskCompletion<bool> source = TaskCompletion<bool>.Rent();
             WaitEntry entry = WaitEntry.Rent();
@@ -378,6 +480,7 @@ namespace SpriteEvo.Threading
             entry.Cancellation = cancellationToken;
             entry.RemainingSeconds = remainingSeconds;
             entry.RemainingTicks = remainingTicks;
+            entry.EnqueueEpoch = currentEpoch;
             entry.Predicate = predicate;
             entry.State = taskState;
             entry.TimerKey = timerKey;
@@ -385,10 +488,12 @@ namespace SpriteEvo.Threading
 
             if (cancellationToken.CanBeCanceled && cancellationToken != lifecycleCts?.Token)
             {
+                entry.OwnerLoop = this;
                 entry.OwnerThread = Environment.CurrentManagedThreadId;
                 entry.Registration = cancellationToken.UnsafeRegister(static (state, token) =>
                 {
                     WaitEntry waiting = (WaitEntry)state;
+                    waiting.OwnerLoop?.MarkCancellationPending();
                     // 在宿主线程可以立即唤醒；来自其他线程的取消在下一次推进时交付。
                     if (Environment.CurrentManagedThreadId == waiting.OwnerThread)
                     {

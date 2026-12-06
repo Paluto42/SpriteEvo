@@ -129,25 +129,39 @@ namespace SpriteEvo
             {
                 string skeletonOnlyMatch = null;
                 string skeletonOnlyFile = null;
+                string firstPathError = null;
+                bool foundAtlasAny = false;
                 for (int index = 0; index < folderCount; index++)
                 {
                     string folder = hasLoadFolders ? loadFolders[index] : modContentPack.RootDir;
                     if (string.IsNullOrWhiteSpace(folder)) continue;
                     if (!AssetPathResolver.TryResolve(folder, assetFolder, out string resolvedAssetDir, out _)) continue;
-                    if (!TryResolveExplicitSkeletonFile(resolvedAssetDir, skeletonFile, out string matchedSkeletonRel, out _, out _))
+
+                    bool hasSkeleton = TryResolveExplicitSkeletonFile(resolvedAssetDir, skeletonFile, out string matchedSkeletonRel, out _, out string skelPathError);
+                    if (!hasSkeleton && skelPathError != null && firstPathError == null)
                     {
-                        continue;
+                        firstPathError = $"{defName}: skeletonFile '{skeletonFile}' must stay inside assetFolder '{assetFolder}': {skelPathError}";
                     }
 
-                    if (AssetPathResolver.TryResolve(resolvedAssetDir, atlasFile, out string resolvedAtlas, out _) &&
-                        File.Exists(resolvedAtlas))
+                    bool hasAtlas = false;
+                    if (AssetPathResolver.TryResolve(resolvedAssetDir, atlasFile, out string resolvedAtlas, out string atlasPathError))
+                    {
+                        hasAtlas = File.Exists(resolvedAtlas);
+                        if (hasAtlas) foundAtlasAny = true;
+                    }
+                    else if (firstPathError == null)
+                    {
+                        firstPathError = $"{defName}: atlasFile '{atlasFile}' must stay inside assetFolder '{assetFolder}': {atlasPathError}";
+                    }
+
+                    if (hasSkeleton && hasAtlas)
                     {
                         rootDir = folder;
                         resolvedSkeletonFile = matchedSkeletonRel;
                         return;
                     }
 
-                    if (skeletonOnlyMatch == null)
+                    if (hasSkeleton && skeletonOnlyMatch == null)
                     {
                         skeletonOnlyMatch = folder;
                         skeletonOnlyFile = matchedSkeletonRel;
@@ -158,6 +172,19 @@ namespace SpriteEvo
                 {
                     rootDir = skeletonOnlyMatch;
                     resolvedSkeletonFile = skeletonOnlyFile;
+                    resolveError = firstPathError ?? $"{defName}: atlasFile '{atlasFile}' not found in '{assetFolder}' (matched skeleton '{skeletonOnlyFile}').";
+                }
+                else if (firstPathError != null)
+                {
+                    resolveError = firstPathError;
+                }
+                else if (foundAtlasAny)
+                {
+                    resolveError = $"{defName}: skeletonFile '{skeletonFile}' not found in '{assetFolder}'.";
+                }
+                else
+                {
+                    resolveError = $"{defName}: skeletonFile '{skeletonFile}' and atlasFile '{atlasFile}' not found in '{assetFolder}'.";
                 }
                 return;
             }

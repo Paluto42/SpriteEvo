@@ -28,11 +28,9 @@ namespace SpriteEvo.Serialization
 
         public bool IsCleared => owner.state.skeletonExplicitlyCleared;
 
-        public bool HasFollow => owner.FollowState != null && !owner.FollowState.IsEmpty;
+        public bool HasFollow => owner.FollowState != null && !owner.FollowState.IsEmpty && (owner.FollowState.target == null || !owner.FollowState.target.Destroyed);
 
         internal SkeletonCompState State => owner.state;
-
-        internal SkeletonAnimatorBase LiveAnimator => owner.Animator;
 
         public SkeletonFollowState Follow => owner.FollowState;
 
@@ -52,13 +50,70 @@ namespace SpriteEvo.Serialization
 
         public SkeletonRenderEffect CurrentMapEffect => State.activeMapEffect;
 
-        public bool HasOverlaySkins => State.activeOverlaySkins is { Count: > 0 };
+        internal bool IsSkinExplicit => GetAliveAnimator()?.LiveAppearance is SkeletonAppearanceState live ? live.BaseSkinExplicit : State.skinExplicitlySet;
 
-        public bool HasAttachments => State.activeAttachments is { Count: > 0 };
+        internal bool IsTimeScaleExplicit => GetAliveAnimator()?.LiveAppearance is SkeletonAppearanceState live ? live.TimeScaleExplicit : State.timeScaleExplicitlySet;
 
-        public bool HasExternalAttachments => State.activeExternalAttachments is { Count: > 0 };
+        public bool HasOverlaySkins
+        {
+            get
+            {
+                SkeletonAnimatorBase animator = GetAliveAnimator();
+                if (animator != null)
+                {
+                    if (animator.LiveAppearance is SkeletonAppearanceState live) return live.OverlaySkinLayers.Count > 0;
 
-        public bool HasSlotColors => State.activeSlotColors is { Count: > 0 };
+                    List<OverlaySkinLayer> layers = [];
+                    animator.GetOverlaySkinLayers(layers);
+                    return layers.Count > 0;
+                }
+                return State.activeOverlaySkins is { Count: > 0 };
+            }
+        }
+
+        public bool HasAttachments
+        {
+            get
+            {
+                if (GetAliveAnimator()?.LiveAppearance is SkeletonAppearanceState live)
+                {
+                    return live.AttachmentOverrides.Count > 0;
+                }
+                return State.activeAttachments is { Count: > 0 };
+            }
+        }
+
+        public bool HasExternalAttachments
+        {
+            get
+            {
+                List<SavedExternalAttachment> externals = State.activeExternalAttachments;
+                if (externals == null || externals.Count == 0) return false;
+
+                SkeletonAnimatorBase animator = GetAliveAnimator();
+                for (int index = 0; index < externals.Count; index++)
+                {
+                    SavedExternalAttachment entry = externals[index];
+                    if (entry != null && State.IsSavedExternalAttachmentLive(animator, entry.slot))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        public bool HasSlotColors
+        {
+            get
+            {
+                if (GetAliveAnimator()?.LiveAppearance is SkeletonAppearanceState live)
+                {
+                    return live.HasActiveSlotColors;
+                }
+                return State.activeSlotColors is { Count: > 0 };
+            }
+        }
 
         public void SetIdentity(SpineSkeletonDef skeletonDef, bool cleared)
         {
@@ -128,7 +183,7 @@ namespace SpriteEvo.Serialization
 
             if (Scribe.mode == LoadSaveMode.Saving)
             {
-                if (!follow.IsEmpty)
+                if (!follow.IsEmpty && (follow.target == null || !follow.target.Destroyed))
                 {
                     Scribe_Deep.Look(ref follow, "follow");
                 }
@@ -151,14 +206,122 @@ namespace SpriteEvo.Serialization
             }
         }
 
+        internal List<SavedOverlaySkin> BuildSavedOverlaySkinsForScribe()
+        {
+            SkeletonAnimatorBase animator = GetAliveAnimator();
+            if (animator != null)
+            {
+                List<SavedOverlaySkin> result = null;
+                if (animator.LiveAppearance is SkeletonAppearanceState live)
+                {
+                    IReadOnlyList<OverlaySkinLayer> layers = live.OverlaySkinLayers;
+                    if (layers.Count == 0) return null;
+
+                    result = new List<SavedOverlaySkin>(layers.Count);
+                    for (int index = 0; index < layers.Count; index++)
+                    {
+                        OverlaySkinLayer layer = layers[index];
+                        if (!string.IsNullOrEmpty(layer.Key) && !string.IsNullOrEmpty(layer.Skin))
+                        {
+                            result.Add(new SavedOverlaySkin { key = layer.Key, skin = layer.Skin, order = layer.Order });
+                        }
+                    }
+                    return result.Count > 0 ? result : null;
+                }
+
+                List<OverlaySkinLayer> fallback = [];
+                animator.GetOverlaySkinLayers(fallback);
+                if (fallback.Count == 0) return null;
+
+                result = new List<SavedOverlaySkin>(fallback.Count);
+                for (int index = 0; index < fallback.Count; index++)
+                {
+                    OverlaySkinLayer layer = fallback[index];
+                    if (!string.IsNullOrEmpty(layer.Key) && !string.IsNullOrEmpty(layer.Skin))
+                    {
+                        result.Add(new SavedOverlaySkin { key = layer.Key, skin = layer.Skin, order = layer.Order });
+                    }
+                }
+                return result.Count > 0 ? result : null;
+            }
+
+            return State.activeOverlaySkins is { Count: > 0 } ? State.activeOverlaySkins : null;
+        }
+
+        internal Dictionary<string, string> BuildAttachmentsForSave()
+        {
+            if (GetAliveAnimator()?.LiveAppearance is SkeletonAppearanceState live)
+            {
+                if (live.AttachmentOverrides.Count == 0) return null;
+
+                Dictionary<string, string> copy = new(live.AttachmentOverrides.Count);
+                foreach (KeyValuePair<string, string> pair in live.AttachmentOverrides)
+                {
+                    copy[pair.Key] = pair.Value;
+                }
+                return copy;
+            }
+
+            return State.activeAttachments is { Count: > 0 }
+                ? new Dictionary<string, string>(State.activeAttachments)
+                : null;
+        }
+
+        internal List<SavedExternalAttachment> BuildSavedExternalAttachmentsForScribe()
+        {
+            List<SavedExternalAttachment> source = State.activeExternalAttachments;
+            if (source == null || source.Count == 0) return null;
+
+            SkeletonAnimatorBase animator = GetAliveAnimator();
+            List<SavedExternalAttachment> result = null;
+            for (int index = 0; index < source.Count; index++)
+            {
+                SavedExternalAttachment entry = source[index];
+                if (entry == null || !State.IsSavedExternalAttachmentLive(animator, entry.slot)) continue;
+
+                (result ??= []).Add(entry);
+            }
+            return result;
+        }
+
+        internal Dictionary<string, Color> BuildSlotColorsForSave()
+        {
+            if (GetAliveAnimator()?.LiveAppearance is SkeletonAppearanceState live)
+            {
+                Dictionary<string, Color> copy = null;
+                foreach (KeyValuePair<string, Color?> pair in live.SlotColorOverrides)
+                {
+                    if (pair.Value.HasValue && SkeletonHostUtil.IsFiniteColor(pair.Value.Value))
+                    {
+                        (copy ??= [])[pair.Key] = pair.Value.Value;
+                    }
+                }
+                return copy;
+            }
+
+            return State.activeSlotColors is { Count: > 0 }
+                ? new Dictionary<string, Color>(State.activeSlotColors)
+                : null;
+        }
+
         // 无副作用抽取当前通道纯状态数据（不触发动画器创建，不修改运行态字段，轨道自动剔除 MixingFrom 与退化待机项）。
         public SkeletonSaveData CaptureSaveData()
         {
             SkeletonCompState state = owner.state;
             SkeletonDefaults defaults = ResolveDefaults();
+            SkeletonAnimatorBase animator = GetAliveAnimator();
 
             List<OverlaySkinLayer> overlays = null;
-            if (state.activeOverlaySkins != null && state.activeOverlaySkins.Count > 0)
+            if (animator != null)
+            {
+                List<OverlaySkinLayer> liveLayers = [];
+                animator.GetOverlaySkinLayers(liveLayers);
+                if (liveLayers.Count > 0)
+                {
+                    overlays = liveLayers;
+                }
+            }
+            else if (state.activeOverlaySkins != null && state.activeOverlaySkins.Count > 0)
             {
                 overlays = new List<OverlaySkinLayer>(state.activeOverlaySkins.Count);
                 for (int index = 0; index < state.activeOverlaySkins.Count; index++)
@@ -173,12 +336,13 @@ namespace SpriteEvo.Serialization
             }
 
             List<ExternalAttachmentSaveData> externals = null;
-            if (state.activeExternalAttachments != null && state.activeExternalAttachments.Count > 0)
+            List<SavedExternalAttachment> liveExternals = BuildSavedExternalAttachmentsForScribe();
+            if (liveExternals != null && liveExternals.Count > 0)
             {
-                externals = new List<ExternalAttachmentSaveData>(state.activeExternalAttachments.Count);
-                for (int index = 0; index < state.activeExternalAttachments.Count; index++)
+                externals = new List<ExternalAttachmentSaveData>(liveExternals.Count);
+                for (int index = 0; index < liveExternals.Count; index++)
                 {
-                    SavedExternalAttachment entry = state.activeExternalAttachments[index];
+                    SavedExternalAttachment entry = liveExternals[index];
                     if (entry == null ||
                         string.IsNullOrEmpty(entry.slot) ||
                         entry.asset == null ||
@@ -203,25 +367,34 @@ namespace SpriteEvo.Serialization
             List<TrackState> tracks = CloneTracks(GetPersistableTracks(in defaults));
             SkeletonRenderEffect persistableEffect = state.activeMapEffect.Enabled && !state.activeMapEffect.Transient
                 ? state.activeMapEffect : SkeletonRenderEffect.None;
+            string currentAnimation = CurrentAnimation;
+            bool currentLoop = CurrentLoop;
+            bool variantExplicit = state.initialVariantResolved || !string.IsNullOrEmpty(state.activeVariantId);
+            bool animationExplicit = state.loadedAnimationExplicit ||
+                currentAnimation != defaults.Animation ||
+                currentLoop != defaults.Loop ||
+                tracks != null;
 
             return new SkeletonSaveData
             {
                 variant = state.activeVariantId,
                 skin = CurrentSkin,
                 overlaySkins = overlays,
-                animation = CurrentAnimation,
-                loop = CurrentLoop,
+                animation = currentAnimation,
+                loop = currentLoop,
                 timeScale = CurrentTimeScale,
                 flipX = CurrentFlipX,
                 lastHorizontalWest = state.lastHorizontalWest,
                 color = CurrentColor,
-                attachments = state.activeAttachments != null && state.activeAttachments.Count > 0
-                    ? new Dictionary<string, string>(state.activeAttachments) : null,
+                attachments = BuildAttachmentsForSave(),
                 externalAttachments = externals,
-                slotColors = state.activeSlotColors != null && state.activeSlotColors.Count > 0
-                    ? new Dictionary<string, Color>(state.activeSlotColors) : null,
+                slotColors = BuildSlotColorsForSave(),
                 tracks = tracks,
-                mapEffect = persistableEffect
+                mapEffect = persistableEffect,
+                variantExplicit = variantExplicit,
+                skinExplicit = IsSkinExplicit,
+                animationExplicit = animationExplicit,
+                timeScaleExplicit = IsTimeScaleExplicit
             };
         }
 
@@ -233,16 +406,24 @@ namespace SpriteEvo.Serialization
             SkeletonCompState state = owner.state;
             tracksCaptured = false;
             persistableTracks = null;
-            state.loadedVariantExplicit = true;
-            state.loadedSkinExplicit = true;
-            state.loadedAnimationExplicit = true;
-            state.skinExplicitlySet = !string.IsNullOrEmpty(data.skin);
-            state.timeScaleExplicitlySet = true;
+            SkeletonDefaults defaults = SkeletonDefaults.ForVariant(ActiveDef, data.variant);
+            float resolvedTimeScale = float.IsFinite(data.timeScale) && data.timeScale >= 0f ? data.timeScale : 1f;
+            bool variantExplicit = data.variantExplicit ?? !string.IsNullOrEmpty(data.variant);
+            bool skinExplicit = data.skinExplicit ?? (!string.IsNullOrEmpty(data.skin) && data.skin != defaults.Skin);
+            bool animationExplicit = data.animationExplicit ?? (data.animation != defaults.Animation || data.loop != defaults.Loop || (data.tracks != null && data.tracks.Count > 0));
+            bool timeScaleExplicit = data.timeScaleExplicit ?? Math.Abs(resolvedTimeScale - defaults.TimeScale) > 0.0001f;
+
+            state.loadedVariantExplicit = variantExplicit;
+            state.initialVariantResolved = variantExplicit;
+            state.loadedSkinExplicit = skinExplicit;
+            state.loadedAnimationExplicit = animationExplicit;
+            state.skinExplicitlySet = skinExplicit;
+            state.timeScaleExplicitlySet = timeScaleExplicit;
             state.activeVariantId = data.variant;
             state.activeSkin = data.skin;
             state.activeAnimation = data.animation;
             state.activeLoop = data.loop;
-            state.activeTimeScale = float.IsFinite(data.timeScale) && data.timeScale >= 0f ? data.timeScale : 1f;
+            state.activeTimeScale = resolvedTimeScale;
             state.activeFlipX = data.flipX;
             state.lastHorizontalWest = data.lastHorizontalWest;
             state.activeColor = SkeletonHostUtil.IsFiniteColor(data.color) ? data.color : Color.white;
@@ -345,6 +526,7 @@ namespace SpriteEvo.Serialization
 
             return current.animation == defaults.Animation &&
                 current.loop == defaults.Loop &&
+                (current.loop || current.trackTime <= 0.0001f) &&
                 Math.Abs(current.timeScale - 1f) < 0.0001f &&
                 Math.Abs(current.alpha - 1f) < 0.0001f &&
                 Math.Abs(current.delay) < 0.0001f;

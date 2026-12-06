@@ -67,8 +67,12 @@ namespace SpriteEvo.UI
 
         public bool ClearExternalAttachment(string slotName)
         {
-            if (!CanControlMainThread || !animator.ClearExternalAttachment(slotName)) return false;
-            RemoveExplicitExternalAttachment(slotName);
+            if (!CanControlMainThread) return false;
+
+            bool clearedAnimator = animator.ClearExternalAttachment(slotName);
+            bool removedExplicit = RemoveExplicitExternalAttachment(slotName);
+            if (!clearedAnimator && !removedExplicit) return false;
+
             hasAutoBounds = false;
             return true;
         }
@@ -102,16 +106,17 @@ namespace SpriteEvo.UI
             return staleSlots;
         }
 
-        void RemoveExplicitExternalAttachment(string slotName)
+        bool RemoveExplicitExternalAttachment(string slotName)
         {
             if (string.IsNullOrEmpty(slotName) ||
                 explicitExternalAttachments == null ||
                 !explicitExternalAttachments.Remove(slotName, out ExplicitExternalAttachment old))
             {
-                return;
+                return false;
             }
 
             old.Lease.Dispose();
+            return true;
         }
 
         void ClearExplicitExternalAttachments()

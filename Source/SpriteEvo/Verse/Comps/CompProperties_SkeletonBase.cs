@@ -43,9 +43,13 @@ namespace SpriteEvo
 
             string typeName = GetType().Name;
             Type expectedCompType = ExpectedCompType;
-            if (compClass == null || !expectedCompType.IsAssignableFrom(compClass))
+            if (compClass == null ||
+                compClass.IsAbstract ||
+                compClass.ContainsGenericParameters ||
+                !expectedCompType.IsAssignableFrom(compClass) ||
+                compClass.GetConstructor(Type.EmptyTypes) == null)
             {
-                yield return $"{parentDef.defName}: {typeName} compClass '{compClass?.FullName ?? "null"}' must inherit from {expectedCompType.Name}.";
+                yield return $"{parentDef.defName}: {typeName} compClass '{compClass?.FullName ?? "null"}' must be a non-abstract, non-generic subclass of {expectedCompType.Name} with a public parameterless constructor.";
             }
 
             if (channel != null && string.IsNullOrWhiteSpace(channel))

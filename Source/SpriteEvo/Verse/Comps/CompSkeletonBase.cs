@@ -22,7 +22,6 @@ namespace SpriteEvo
         internal bool initFailed;
         internal int commitSerial;
         int detachDepth;
-        internal bool isDestroyed;
         internal bool isReleasing;
 
         protected CompSkeletonBase()
@@ -77,7 +76,15 @@ namespace SpriteEvo
 
         public SkeletonRenderEffect MapEffect => state.activeMapEffect;
 
-        bool IAnimationWaitTarget.CanWaitForAnimation => ActiveSkeletonDef != null && !isDestroyed && !isReleasing && detachDepth == 0;
+        bool IAnimationWaitTarget.CanWaitForAnimation => ActiveSkeletonDef != null && !IsDestroyed && !isReleasing && detachDepth == 0;
+
+        string IAnimationWaitTarget.NormalizeAnimationName(string animationName)
+        {
+            SkeletonAnimatorBase current = Animator;
+            return current != null && !current.IsDisposed
+                ? current.NormalizeAnimationName(animationName)
+                : animationName;
+        }
 
         internal SkeletonHostRecord HostRecord => hostRecord;
 
@@ -167,10 +174,8 @@ namespace SpriteEvo
             SpineSkeletonDef skeleton = BaseProps.skeleton;
             state.activeSkeletonDef = skeleton;
             state.skeletonExplicitlyCleared = false;
-            string initialVariantId = skeleton != null && skeleton.HasVariants && parent != null
-                ? skeleton.SelectInitialVariant(parent)?.id
-                : null;
-            state.ResetStateFromDef(state.activeSkeletonDef, initialVariantId);
+            // 隐式变体推迟到宿主就绪后首次绑定时选定，避免 Pawn 在 InitializeComps 阶段按空性别/年龄/基因锁死错误变体。
+            state.ResetStateFromDef(state.activeSkeletonDef, null);
         }
 
         public override void PostExposeData()
@@ -228,7 +233,6 @@ namespace SpriteEvo
 
         public override void PostDestroy(DestroyMode mode, Map previousMap)
         {
-            isDestroyed = true;
             using (SkeletonCommitGuard.Enter(ref commitSerial, ref isReleasing))
             {
                 ReleaseInstance(true);
@@ -246,11 +250,22 @@ namespace SpriteEvo
             {
                 if (Animator != null)
                 {
-                    state.SaveTracks(Animator);
+                    state.SaveFromAnimator(Animator);
                 }
                 ReleaseInstance(true);
             }
             base.PostDeSpawn(map, mode);
+        }
+
+        // 直接读取原版实体销毁与死亡状态，原版复活复位后无需手工翻回标记即可全路径恢复。
+        internal bool IsDestroyed => parent == null || parent.Destroyed || (parent is Pawn { Dead: true });
+
+        internal void ReleaseForMapRemoved()
+        {
+            using (SkeletonCommitGuard.Enter(ref commitSerial, ref isReleasing))
+            {
+                ReleaseInstance(true);
+            }
         }
 
         void ISceneResettable.ReleaseForSceneChange()
@@ -279,8 +294,18 @@ namespace SpriteEvo
             HorizontalFlipMode mode = def != null
                 ? def.ResolveFlipMode(state.activeVariantId)
                 : HorizontalFlipMode.None;
+            return GetEffectiveFlipX(mode, facing, useHorizontalMemory);
+        }
+
+        internal bool GetEffectiveFlipX(HorizontalFlipMode mode, Rot4 facing, bool useHorizontalMemory)
+        {
             bool lastWest = useHorizontalMemory && state.lastHorizontalWest;
-            return SkeletonHostUtil.GetEffectiveFlipX(mode, facing, state.activeFlipX, lastWest);
+            return SkeletonHostUtil.GetEffectiveFlipX(mode, facing, FlipX, lastWest);
+        }
+
+        internal virtual bool ResolveAnchorFlipX()
+        {
+            return GetEffectiveFlipX(parent != null ? parent.Rotation : Rot4.South, true);
         }
 
         // 纯查询：仅返回已存活的控制器实例，不触发懒创建或磁盘解码。
@@ -304,7 +329,7 @@ namespace SpriteEvo
 
         public bool TrySetSkeleton(SpineSkeletonDef skeleton, string variantId)
         {
-            if (!UnityData.IsInMainThread || isDestroyed || isReleasing || skeleton == null || !HasValidHost) return false;
+            if (!UnityData.IsInMainThread || IsDestroyed || isReleasing || detachDepth > 0 || skeleton == null || !HasValidHost) return false;
 
             string skeletonChannel = skeleton.ResolveChannel();
             if (skeletonChannel != Channel)
@@ -336,7 +361,7 @@ namespace SpriteEvo
             int generation = EvoRuntime.Hosts.SceneGeneration;
             if (!TryCreateCandidate(skeleton, targetVariantId, out SkeletonHostRecord nextModel)) return false;
 
-            if (commitSerial != expectedCommitSerial || generation != EvoRuntime.Hosts.SceneGeneration || isDestroyed || isReleasing)
+            if (commitSerial != expectedCommitSerial || generation != EvoRuntime.Hosts.SceneGeneration || IsDestroyed || isReleasing)
             {
                 nextModel.Dispose();
                 return false;
@@ -351,7 +376,7 @@ namespace SpriteEvo
                 nextModel.Dispose();
                 throw;
             }
-            if (commitSerial != expectedCommitSerial || generation != EvoRuntime.Hosts.SceneGeneration || isDestroyed || isReleasing)
+            if (commitSerial != expectedCommitSerial || generation != EvoRuntime.Hosts.SceneGeneration || IsDestroyed || isReleasing)
             {
                 nextModel.Dispose();
                 return false;
@@ -365,6 +390,7 @@ namespace SpriteEvo
             initFailed = false;
             ResetHostDrawState();
             state.ResetStateFromDef(skeleton, targetVariantId);
+            state.initialVariantResolved = true;
             if (!CommitAndBindRecord(nextModel, skeleton, targetVariantId, committedSerial, false)) return false;
 
             if (commitSerial != committedSerial || !ReferenceEquals(hostRecord, nextModel)) return false;
@@ -380,7 +406,7 @@ namespace SpriteEvo
 
         public bool TrySetVariant(string variantId, bool preserveTracks)
         {
-            if (!UnityData.IsInMainThread || isDestroyed || isReleasing || !HasValidHost || string.IsNullOrEmpty(variantId)) return false;
+            if (!UnityData.IsInMainThread || IsDestroyed || isReleasing || detachDepth > 0 || !HasValidHost || string.IsNullOrEmpty(variantId)) return false;
 
             SpineSkeletonDef def = ActiveSkeletonDef;
             if (def == null || def.ResolveVariant(variantId) == null) return false;
@@ -398,10 +424,17 @@ namespace SpriteEvo
             // 首次绑定回调期间句柄尚未激活，拒绝变体热换以免中断后续行为绑定与句柄激活。
             if (!hostRecord.Handle.IsActive) return false;
 
-            int swapSerial = ++commitSerial;
-            if (!EvoRuntime.Hosts.TryCreateAnimator(def, variantId, false, out SkeletonAnimatorBase nextAnimator)) return false;
+            return TrySwapAnimatorInPlace(def, variantId, preserveTracks, true);
+        }
 
-            if (commitSerial != swapSerial || isDestroyed || isReleasing || hostRecord == null || hostRecord.IsDisposed)
+        bool TrySwapAnimatorInPlace(SpineSkeletonDef def, string targetVariantId, bool preserveTracks, bool notifyVariantChanged)
+        {
+            if (hostRecord == null || hostRecord.IsDisposed || !hostRecord.Handle.IsActive) return false;
+
+            int swapSerial = ++commitSerial;
+            if (!EvoRuntime.Hosts.TryCreateAnimator(def, targetVariantId, false, out SkeletonAnimatorBase nextAnimator)) return false;
+
+            if (commitSerial != swapSerial || IsDestroyed || isReleasing || hostRecord == null || hostRecord.IsDisposed)
             {
                 nextAnimator.Dispose();
                 return false;
@@ -412,8 +445,8 @@ namespace SpriteEvo
             bool committed = false;
             try
             {
-                SkeletonCompState.VariantAppearance prepared = new(state);
-                PrepareVariantAnimator(nextAnimator, def, variantId, prepared);
+                SkeletonCompState.VariantAppearance prepared = new(state, previousAnimator);
+                PrepareVariantAnimator(previousAnimator, nextAnimator, def, targetVariantId, prepared);
                 if (previousAnimator != null)
                 {
                     nextAnimator.SetPhysicsWind(previousAnimator.PhysicsWind);
@@ -422,12 +455,12 @@ namespace SpriteEvo
                 }
                 if (preserveTracks)
                 {
-                    SkeletonCompState.MigrateTracks(previousAnimator, nextAnimator, def, variantId);
+                    SkeletonCompState.MigrateTracks(previousAnimator, nextAnimator, def, targetVariantId);
                 }
 
                 string animation = nextAnimator.CurrentAnimation;
                 bool loop = nextAnimator.CurrentLoop;
-                if (commitSerial != swapSerial || !ReferenceEquals(hostRecord?.Animator, previousAnimator) || isDestroyed || isReleasing) return false;
+                if (commitSerial != swapSerial || !ReferenceEquals(hostRecord?.Animator, previousAnimator) || IsDestroyed || isReleasing) return false;
 
                 if (previousAnimator != null)
                 {
@@ -440,12 +473,13 @@ namespace SpriteEvo
                 nextAnimator.AnimationEvent += Notify_AnimationEvent;
                 nextAnimator.AnimationEventData += Notify_AnimationEventData;
 
-                hostRecord.SwapAnimator(nextAnimator, variantId);
+                hostRecord.SwapAnimator(nextAnimator, targetVariantId);
                 prepared.ApplyTo(state);
-                state.activeVariantId = variantId;
+                state.activeVariantId = targetVariantId;
+                state.initialVariantResolved = true;
                 state.activeAnimation = animation;
                 state.activeLoop = loop;
-                if (def.physics != null && def.physics.worldMotion && parent.Spawned) lastMotionMap = parent.Map;
+                lastMotionMap = def.physics != null && def.physics.worldMotion && parent.Spawned ? parent.Map : null;
                 committed = true;
             }
             finally
@@ -466,16 +500,42 @@ namespace SpriteEvo
             {
                 DisposePreviousAnimator(previousAnimator);
             }
-            PostSkeletonSetup(nextAnimator, def, variantId, false);
-            if (commitSerial != swapSerial || isDestroyed || isReleasing || hostRecord == null || hostRecord.IsDisposed) return false;
-            behaviorRunner?.NotifyVariantChanged(previousVariantId, variantId);
-            return commitSerial == swapSerial && !isDestroyed;
+            SkeletonControllerExtensions.CancelUnmigratedWaitersForController(this);
+            PostSkeletonSetup(nextAnimator, def, targetVariantId, false);
+            if (commitSerial != swapSerial || IsDestroyed || isReleasing || hostRecord == null || hostRecord.IsDisposed) return false;
+            if (notifyVariantChanged)
+            {
+                behaviorRunner?.NotifyVariantChanged(previousVariantId, targetVariantId);
+            }
+            return commitSerial == swapSerial && !IsDestroyed;
+        }
+
+        internal void RefreshForLiveDefEdit(bool structural)
+        {
+            if (!UnityData.IsInMainThread || IsDestroyed || isReleasing || detachDepth > 0 || !HasValidHost) return;
+
+            SpineSkeletonDef def = ActiveSkeletonDef;
+            if (def == null) return;
+
+            if (structural && hostRecord != null && !hostRecord.IsDisposed && hostRecord.Handle.IsActive)
+            {
+                if (TrySwapAnimatorInPlace(def, state.activeVariantId, true, false))
+                {
+                    return;
+                }
+            }
+
+            OnLiveDefRenderRefresh();
+        }
+
+        internal virtual void OnLiveDefRenderRefresh()
+        {
         }
 
         // 卸载当前通道的骨骼实例并标记为显式清空（写入存档，读档后不会回退至 Def 默认骨骼）；若只想停播动画请使用 ClearTrack。
         public bool ClearSkeleton()
         {
-            if (!UnityData.IsInMainThread) return false;
+            if (!UnityData.IsInMainThread || IsDestroyed || isReleasing || detachDepth > 0) return false;
 
             return RemoveSkeleton(true);
         }
@@ -483,7 +543,7 @@ namespace SpriteEvo
         // 恢复通道到 ThingDef 中配置的默认骨骼（若 Def 未配置默认骨骼则卸载当前骨骼且不留显式清空标记）。
         public bool ResetSkeletonToDef()
         {
-            if (!UnityData.IsInMainThread || isDestroyed || isReleasing) return false;
+            if (!UnityData.IsInMainThread || IsDestroyed || isReleasing || detachDepth > 0) return false;
 
             if (BaseProps.skeleton != null)
             {
@@ -656,7 +716,7 @@ namespace SpriteEvo
         public virtual bool TryGetWorldMatrix(out Matrix4x4 worldMatrix)
         {
             worldMatrix = Matrix4x4.identity;
-            if (!UnityData.IsInMainThread || isDestroyed || !HasValidHost || !parent.Spawned) return false;
+            if (!UnityData.IsInMainThread || IsDestroyed || !HasValidHost || !parent.Spawned) return false;
 
             EnsureAnimator();
             SkeletonHostRecord record = hostRecord;
@@ -681,7 +741,7 @@ namespace SpriteEvo
         public bool TryGetBoneWorldTransform(string boneName, out SkeletonBoneWorldTransform worldTransform)
         {
             worldTransform = default;
-            if (!UnityData.IsInMainThread || isDestroyed || !HasValidHost || !parent.Spawned || string.IsNullOrEmpty(boneName)) return false;
+            if (!UnityData.IsInMainThread || IsDestroyed || !HasValidHost || !parent.Spawned || string.IsNullOrEmpty(boneName)) return false;
 
             EnsureAnimator();
             SkeletonHostRecord record = hostRecord;
@@ -710,7 +770,7 @@ namespace SpriteEvo
 
         internal bool IsStaleRecord(SkeletonHostRecord record)
         {
-            return record == null || !ReferenceEquals(hostRecord, record) || record.IsDisposed || isDestroyed;
+            return record == null || !ReferenceEquals(hostRecord, record) || record.IsDisposed || IsDestroyed;
         }
 
         internal bool IsStaleCommit(int expectedCommitSerial, SkeletonHostRecord targetModel)
@@ -718,7 +778,7 @@ namespace SpriteEvo
             return commitSerial != expectedCommitSerial ||
                 !ReferenceEquals(hostRecord, targetModel) ||
                 targetModel.IsDisposed ||
-                isDestroyed ||
+                IsDestroyed ||
                 isReleasing;
         }
 
@@ -762,11 +822,16 @@ namespace SpriteEvo
 
         public string GetOverlaySkin(string layerKey)
         {
-            return state.GetOverlaySkin(layerKey);
+            return HasLiveAnimator() ? hostRecord.Animator.GetOverlaySkin(layerKey) : state.GetOverlaySkin(layerKey);
         }
 
         public void GetOverlaySkinLayers(List<OverlaySkinLayer> results)
         {
+            if (HasLiveAnimator())
+            {
+                hostRecord.Animator.GetOverlaySkinLayers(results);
+                return;
+            }
             state.GetOverlaySkinLayers(results);
         }
 
@@ -889,7 +954,7 @@ namespace SpriteEvo
 
         internal SkeletonAnimatorBase EnsureAnimator()
         {
-            if (hostRecord != null || initFailed || isDestroyed || isReleasing || detachDepth > 0 || !UnityData.IsInMainThread)
+            if (hostRecord != null || initFailed || IsDestroyed || isReleasing || detachDepth > 0 || !UnityData.IsInMainThread)
             {
                 return Animator;
             }
@@ -921,7 +986,7 @@ namespace SpriteEvo
                 return null;
             }
 
-            if (commitSerial != expectedCommitSerial || generation != EvoRuntime.Hosts.SceneGeneration || isDestroyed || isReleasing)
+            if (commitSerial != expectedCommitSerial || generation != EvoRuntime.Hosts.SceneGeneration || IsDestroyed || isReleasing)
             {
                 nextModel.Dispose();
                 return null;
@@ -958,10 +1023,39 @@ namespace SpriteEvo
             if (def == null)
             {
                 state.activeVariantId = null;
+                state.initialVariantResolved = false;
                 return null;
             }
 
-            return def.EnsureVariantSelected(ref state.activeVariantId, parent);
+            if (!def.HasVariants)
+            {
+                state.activeVariantId = null;
+                state.initialVariantResolved = true;
+                return null;
+            }
+
+            // Pawn 仍在 PawnGenerator 构建中时性别/年龄/基因尚未完整，不提前锁死隐式变体。
+            if (!state.initialVariantResolved &&
+                string.IsNullOrEmpty(state.activeVariantId) &&
+                parent is Pawn pawn &&
+                PawnGenerator.IsBeingGenerated(pawn))
+            {
+                return null;
+            }
+
+            if (state.initialVariantResolved && string.IsNullOrEmpty(state.activeVariantId))
+            {
+                return null;
+            }
+
+            string previousVariantId = state.activeVariantId;
+            string selectedId = def.EnsureVariantSelected(ref state.activeVariantId, parent);
+            state.initialVariantResolved = true;
+            if (selectedId != previousVariantId && hostRecord == null)
+            {
+                state.ApplyVariantBeforeCreate(def, selectedId, true);
+            }
+            return selectedId;
         }
 
         internal void Notify_AnimationCompleted(int track, string animationName)
@@ -969,14 +1063,29 @@ namespace SpriteEvo
             int serial = commitSerial;
             Action<int, string> handlers = state.completedHandlers;
             behaviorRunner?.NotifyAnimationCompleted(track, animationName);
-            if (commitSerial != serial || isDestroyed || isReleasing) return;
+            if (commitSerial != serial || IsDestroyed || isReleasing) return;
 
-            SafeEventDispatch.Invoke(handlers, nameof(CompSkeletonBase), track, animationName);
+            SafeEventDispatch.Invoke(
+                handlers,
+                nameof(CompSkeletonBase),
+                track,
+                animationName,
+                (Self: this, Serial: serial),
+                static state => !state.Self.IsDestroyed && !state.Self.isReleasing && state.Self.commitSerial == state.Serial);
         }
 
         internal void Notify_AnimationEvent(int track, string eventName)
         {
-            SafeEventDispatch.Invoke(state.eventHandlers, nameof(CompSkeletonBase), track, eventName);
+            if (IsDestroyed || isReleasing) return;
+
+            int serial = commitSerial;
+            SafeEventDispatch.Invoke(
+                state.eventHandlers,
+                nameof(CompSkeletonBase),
+                track,
+                eventName,
+                (Self: this, Serial: serial),
+                static state => !state.Self.IsDestroyed && !state.Self.isReleasing && state.Self.commitSerial == state.Serial);
         }
 
         internal void Notify_AnimationEventData(SkeletonEventData eventData)
@@ -984,9 +1093,14 @@ namespace SpriteEvo
             int serial = commitSerial;
             Action<SkeletonEventData> handlers = state.eventDataHandlers;
             behaviorRunner?.NotifyAnimationEvent(in eventData);
-            if (commitSerial != serial || isDestroyed || isReleasing) return;
+            if (commitSerial != serial || IsDestroyed || isReleasing) return;
 
-            SafeEventDispatch.Invoke(handlers, nameof(CompSkeletonBase), in eventData);
+            SafeEventDispatch.Invoke(
+                handlers,
+                nameof(CompSkeletonBase),
+                in eventData,
+                (Self: this, Serial: serial),
+                static state => !state.Self.IsDestroyed && !state.Self.isReleasing && state.Self.commitSerial == state.Serial);
         }
 
         internal void DetachBehaviorsAndEvents(BehaviorRunner runner, SkeletonHostRecord currentModel)
@@ -1063,7 +1177,7 @@ namespace SpriteEvo
 
         internal abstract void BindCreatedRecord(SkeletonHostRecord targetModel, SpineSkeletonDef def, string variantId, int expectedCommitSerial);
 
-        internal abstract void PrepareVariantAnimator(SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId, SkeletonCompState.VariantAppearance prepared);
+        internal abstract void PrepareVariantAnimator(SkeletonAnimatorBase previousAnimator, SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId, SkeletonCompState.VariantAppearance prepared);
 
         internal abstract void ReleaseInstance(bool unregister);
 

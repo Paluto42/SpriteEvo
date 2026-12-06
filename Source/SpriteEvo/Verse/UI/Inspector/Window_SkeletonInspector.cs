@@ -7,7 +7,7 @@ using Verse;
 
 namespace SpriteEvo.UI
 {
-    public class Window_SkelInspector : Window, ISceneResettable
+    public class Window_SkeletonInspector : Window, ISceneResettable
     {
         const float MinWindowWidth = 860f;
         const float MinWindowHeight = 520f;
@@ -19,6 +19,7 @@ namespace SpriteEvo.UI
         const float MinRightWidth = 270f;
         const float DefaultLeftRatio = 0.23f;
         const float DefaultMidRatio = 0.44f;
+        const float HandleRefreshIntervalSeconds = 0.25f;
 
         static float savedLeftRatio = DefaultLeftRatio;
         static float savedMidRatio = DefaultMidRatio;
@@ -38,13 +39,14 @@ namespace SpriteEvo.UI
         SkeletonAnimatorBase lastObservedAnimator;
         int lastSelectedObjectHash;
         int lastAdvanceFrame = -1;
+        float lastHandlesRefreshTime = -1f;
         int draggingSplitter;
 
         public override Vector2 InitialSize => new(1180f, 760f);
 
         protected override float Margin => 10f;
 
-        public Window_SkelInspector()
+        public Window_SkeletonInspector()
         {
             doCloseX = true;
             doCloseButton = false;
@@ -63,14 +65,14 @@ namespace SpriteEvo.UI
         {
             if (Find.WindowStack == null) return;
 
-            Window_SkelInspector existing = Find.WindowStack.WindowOfType<Window_SkelInspector>();
+            Window_SkeletonInspector existing = Find.WindowStack.WindowOfType<Window_SkeletonInspector>();
             if (existing != null)
             {
                 existing.Close();
                 return;
             }
 
-            Find.WindowStack.Add(new Window_SkelInspector());
+            Find.WindowStack.Add(new Window_SkeletonInspector());
         }
 
         [DebugAction("SpriteEvo", "Open Skeleton Inspector", allowedGameStates = AllowedGameStates.PlayingOnMap)]
@@ -134,6 +136,12 @@ namespace SpriteEvo.UI
         {
             if (perfMode)
             {
+                // 切到性能页后仍需校验原保留目标，避免已销毁或被移除地图的实体一直被窗口持有。
+                if (!target.IsDefPreview && !target.IsValid)
+                {
+                    target.Clear();
+                    lastObservedAnimator = null;
+                }
                 if (SkeletonPerfStats.Enabled)
                 {
                     SkeletonPerfStats.EnsureFrame(Time.frameCount);
@@ -142,6 +150,7 @@ namespace SpriteEvo.UI
                 if (perfPane.NeedsRefresh())
                 {
                     SkeletonUtil.GetActiveHandles(activeHandles);
+                    lastHandlesRefreshTime = Time.realtimeSinceStartup;
                 }
             }
             else
@@ -234,8 +243,8 @@ namespace SpriteEvo.UI
                 rightRect = new(splitter2Rect.xMax, bodyY, rightW, bodyH);
             }
 
-            // 中栏先绘制以刷新 LastPreparedInstance，左栏 DrawOrder 与右栏 Draw Segments 复用同帧几何。
-            previewPane.Draw(midRect, target, treePane, cachedBones);
+            // 中栏直接复用本次事件已准备好的实例，左栏 DrawOrder 与右栏 Draw Segments 共享同一份几何。
+            previewPane.Draw(midRect, target, treePane, preparedUi, cachedBones);
             ISkeletonInstance liveUi = previewPane.LastPreparedInstance ?? preparedUi;
             treePane.Draw(leftRect, target, liveUi, cachedBones, cachedSlots);
             if (treePane.ConsumeSelectionChanged())
@@ -375,7 +384,7 @@ namespace SpriteEvo.UI
             float btnY = rect.y;
             float btnH = rect.height;
 
-            // 来源模式分段切换（运行态实例 / 离线 Def 预览 / 性能监控）
+            // 来源模式分段切换（运行态实例 / Def 预览 / 性能监控）
             const float modeW = 156f;
             Rect modeGroup = new(x, btnY, modeW, btnH);
             SkelInspectorUi.DrawWell(modeGroup);
@@ -390,6 +399,8 @@ namespace SpriteEvo.UI
             if (SkelInspectorUi.DrawSegmentButton(new Rect(x + 1f + modeBtnW, btnY + 1f, modeBtnW, btnH - 2f), "Defs", !perfMode && target.IsDefPreview, true))
             {
                 SetPerfMode(false);
+                activeHandles.Clear();
+                lastHandlesRefreshTime = -1f;
                 target.SetSourceMode(SkelInspectorSourceMode.Defs);
                 EnsureDefaultDefPreview();
             }
@@ -500,6 +511,7 @@ namespace SpriteEvo.UI
         void OpenActiveSelectorMenu()
         {
             SkeletonUtil.GetActiveHandles(activeHandles);
+            lastHandlesRefreshTime = Time.realtimeSinceStartup;
             List<FloatMenuOption> options = [];
             for (int index = 0; index < activeHandles.Count; index++)
             {
@@ -606,21 +618,32 @@ namespace SpriteEvo.UI
 
         void RefreshActiveTarget(bool forceFollowCheck)
         {
-            if (target.IsDefPreview) return;
-
-            SkeletonUtil.GetActiveHandles(activeHandles);
-            target.SyncHandleReference();
-
-            if (followMapSelection)
+            if (target.IsDefPreview)
             {
-                int currentSelectionHash = ComputeSelectionHash();
-                if (forceFollowCheck || currentSelectionHash != lastSelectedObjectHash || !target.IsValid)
+                if (activeHandles.Count > 0) activeHandles.Clear();
+                return;
+            }
+
+            target.SyncHandleReference();
+            float now = Time.realtimeSinceStartup;
+            bool intervalElapsed = lastHandlesRefreshTime < 0f ||
+                now < lastHandlesRefreshTime ||
+                now - lastHandlesRefreshTime >= HandleRefreshIntervalSeconds;
+
+            int currentSelectionHash = followMapSelection ? ComputeSelectionHash() : lastSelectedObjectHash;
+            bool needFollowCheck = followMapSelection && (forceFollowCheck || currentSelectionHash != lastSelectedObjectHash || !target.IsValid);
+            if (forceFollowCheck || intervalElapsed || needFollowCheck || !target.IsValid)
+            {
+                SkeletonUtil.GetActiveHandles(activeHandles);
+                lastHandlesRefreshTime = now;
+            }
+
+            if (needFollowCheck)
+            {
+                lastSelectedObjectHash = currentSelectionHash;
+                if (SkelInspectorTarget.TryFindSelectedMapTarget(target, activeHandles))
                 {
-                    lastSelectedObjectHash = currentSelectionHash;
-                    if (SkelInspectorTarget.TryFindSelectedMapTarget(target, activeHandles))
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
 
@@ -640,9 +663,11 @@ namespace SpriteEvo.UI
 
             perfMode = enabled;
             SkeletonPerfStats.InspectorEnabled = enabled;
-            if (enabled)
+            perfPane.Reset();
+            if (!enabled && target.IsDefPreview)
             {
-                perfPane.Reset();
+                activeHandles.Clear();
+                lastHandlesRefreshTime = -1f;
             }
         }
 
@@ -658,10 +683,12 @@ namespace SpriteEvo.UI
             lastObservedAnimator = null;
             lastSelectedObjectHash = 0;
             lastAdvanceFrame = -1;
+            lastHandlesRefreshTime = -1f;
             draggingSplitter = 0;
             treePane.ResetSelection();
             previewPane.ResetForTarget();
             detailsPane.ResetBuffers();
+            SkelInspectorUi.ClearTextCache();
         }
 
         static int ComputeSelectionHash()

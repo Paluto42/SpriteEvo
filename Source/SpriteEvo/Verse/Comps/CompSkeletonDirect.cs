@@ -15,7 +15,8 @@ namespace SpriteEvo
         readonly Func<bool> drawValidPredicate;
         SkeletonFollowState follow = new();
         SkeletonHostRecord activeDrawingRecord;
-        int lastAdvancedFrame = -1;
+        Map registeredTickMap;
+        int lastSyncedVisualFrame = -1;
         bool resolvingWorldTransform;
 
         public Thing FollowTarget => follow.target;
@@ -38,22 +39,41 @@ namespace SpriteEvo
             return current != null &&
                 ReferenceEquals(hostRecord, current) &&
                 !current.IsDisposed &&
-                !isDestroyed &&
+                !IsDestroyed &&
                 !isReleasing &&
                 parent != null &&
                 parent.Spawned;
+        }
+
+        void SyncMapTickRegistration()
+        {
+            Map targetMap = parent != null && parent.Spawned && !IsDestroyed && ActiveSkeletonDef != null ? parent.Map : null;
+            if (ReferenceEquals(registeredTickMap, targetMap)) return;
+
+            if (registeredTickMap != null)
+            {
+                EvoRuntime.Hosts.UnregisterMapDirect(registeredTickMap, this);
+                registeredTickMap = null;
+            }
+
+            if (targetMap != null)
+            {
+                EvoRuntime.Hosts.RegisterMapDirect(targetMap, this);
+                registeredTickMap = targetMap;
+            }
         }
 
         public override void PostSpawnSetup(bool respawningAfterLoad)
         {
             base.PostSpawnSetup(respawningAfterLoad);
             initFailed = false;
-            lastAdvancedFrame = -1;
+            lastSyncedVisualFrame = -1;
             SpineSkeletonDef def = ActiveSkeletonDef;
-            if (def != null && parent != null && !isDestroyed)
+            if (def != null && parent != null && !IsDestroyed)
             {
                 string variantId = EnsureVariantSelected(def);
                 EvoRuntime.Hosts.RegisterSceneResettable(this);
+                SyncMapTickRegistration();
                 if (EvoMod.AutoPreloadEnabled && hostRecord == null && !initFailed)
                 {
                     SpineAssetDef initialAsset = def.ResolveAssetForFacing(parent.Rotation, variantId);
@@ -70,20 +90,71 @@ namespace SpriteEvo
             base.CompTick();
             if (!UnityData.IsInMainThread || parent == null || !parent.Spawned) return;
 
-            // 仅在 Tick 阶段保持 Ethereal 跟随坐标不掉队；动画步进统一合并到 PostDraw 按 TicksThisFrame 执行，避免高 TPS 下每帧重复推进十余次。
+            // 仅在 Tick 阶段保持 Ethereal 跟随坐标不掉队；行为与轨道步进按所属地图逻辑 Tick 统一驱动。
             SyncEtherealPosition(follow.target);
         }
 
-        void AdvanceVisualsForCurrentFrame()
+        void PruneDestroyedFollowTarget()
         {
-            int frame = Time.frameCount;
-            if (lastAdvancedFrame == frame) return;
-            lastAdvancedFrame = frame;
+            if (follow.target != null && follow.target.Destroyed)
+            {
+                follow.Clear();
+            }
+        }
 
+        internal void ProcessMapLogicalTicks(int ticksPassed)
+        {
+            if (ticksPassed <= 0 || IsDestroyed || isReleasing || parent is not { Spawned: true, Suspended: false }) return;
+
+            PruneDestroyedFollowTarget();
             SyncEtherealPosition(follow.target);
 
             SkeletonAnimatorBase currentAnimator = EnsureAnimator();
             BehaviorRunner runner = behaviorRunner;
+            int serial = commitSerial;
+            if (currentAnimator == null || currentAnimator.IsDisposed) return;
+
+            lastSyncedVisualFrame = Time.frameCount;
+            Rot4 facing = ResolveLogicalFacing();
+            UpdateHorizontalFacing(facing);
+            currentAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(facing));
+            if (serial != commitSerial || currentAnimator.IsDisposed) return;
+
+            SpineSkeletonDef def = ActiveSkeletonDef;
+            if (def?.physics != null && def.physics.worldMotion)
+            {
+                if (!ReferenceEquals(lastMotionMap, parent.Map))
+                {
+                    currentAnimator.ResetWorldMotion();
+                    lastMotionMap = parent.Map;
+                }
+                SyncWorldMotion(currentAnimator, def, state.activeVariantId, facing, state.lastHorizontalWest);
+            }
+
+            runner?.NotifyFacingChanged(facing);
+
+            float deltaSeconds = Mathf.Clamp(ticksPassed / 60f, 0f, 0.25f);
+            if (serial != commitSerial || currentAnimator.IsDisposed) return;
+
+            // 与 CompSkeletonPawn 一致：先由行为管线更新状态/切变体/调倍速，再推进当前动画器。
+            runner?.Tick(deltaSeconds);
+            if (IsDestroyed || isReleasing || !ReferenceEquals(behaviorRunner, runner)) return;
+
+            SkeletonAnimatorBase activeAnimator = hostRecord?.Animator;
+            if (activeAnimator == null || activeAnimator.IsDisposed) return;
+            activeAnimator.Advance(deltaSeconds);
+        }
+
+        void SyncVisualStateForDraw()
+        {
+            int frame = Time.frameCount;
+            if (lastSyncedVisualFrame == frame && hostRecord != null && !hostRecord.IsDisposed) return;
+
+            lastSyncedVisualFrame = frame;
+            PruneDestroyedFollowTarget();
+            SyncEtherealPosition(follow.target);
+
+            SkeletonAnimatorBase currentAnimator = EnsureAnimator();
             int serial = commitSerial;
             if (currentAnimator == null || currentAnimator.IsDisposed) return;
 
@@ -103,29 +174,15 @@ namespace SpriteEvo
                 SyncWorldMotion(currentAnimator, def, state.activeVariantId, facing, state.lastHorizontalWest);
             }
 
-            runner?.NotifyFacingChanged(facing);
-
-            int ticksPassed = Find.TickManager?.TicksThisFrame ?? 0;
-            if (ticksPassed <= 0) return;
-
-            float deltaSeconds = Mathf.Clamp(ticksPassed / 60f, 0f, 0.25f);
-            if (serial != commitSerial || currentAnimator.IsDisposed) return;
-
-            // 与 CompSkeletonPawn 一致：先由行为管线更新状态/切变体/调倍速，再推进当前动画器。
-            runner?.Tick(deltaSeconds);
-            if (isDestroyed || isReleasing || !ReferenceEquals(behaviorRunner, runner)) return;
-
-            SkeletonAnimatorBase activeAnimator = hostRecord?.Animator;
-            if (activeAnimator == null || activeAnimator.IsDisposed) return;
-            activeAnimator.Advance(deltaSeconds);
+            behaviorRunner?.NotifyFacingChanged(facing);
         }
 
         public override void PostDraw()
         {
             base.PostDraw();
-            if (!UnityData.IsInMainThread || isDestroyed || isReleasing || parent == null || !parent.Spawned) return;
+            if (!UnityData.IsInMainThread || IsDestroyed || isReleasing || parent == null || !parent.Spawned) return;
 
-            AdvanceVisualsForCurrentFrame();
+            SyncVisualStateForDraw();
             SkeletonHostRecord currentModel = hostRecord;
             if (currentModel == null || currentModel.IsDisposed || !TryComputeDrawMatrix(out Matrix4x4 matrix, out Rot4 renderFacing)) return;
 
@@ -136,7 +193,7 @@ namespace SpriteEvo
             activeDrawingRecord = currentModel;
             try
             {
-                SkeletonDraw.Submit(currentModel.Animator, meshes, in matrix, state.activeColor, in effect, drawValidPredicate);
+                SkeletonDraw.Submit(currentModel.Animator, meshes, in matrix, Color, in effect, drawValidPredicate);
             }
             finally
             {
@@ -199,7 +256,7 @@ namespace SpriteEvo
 
             Vector3 drawPos = parent.DrawPos;
             Vector2 drawSize = def.ResolveEffectiveDrawSize(variantId, facing, drawScaleOverride);
-            bool flipX = SkeletonHostUtil.GetEffectiveFlipX(def.ResolveFlipMode(variantId), facing, state.activeFlipX, lastHorizontalWest);
+            bool flipX = SkeletonHostUtil.GetEffectiveFlipX(def.ResolveFlipMode(variantId), facing, FlipX, lastHorizontalWest);
             Vector2 signedScale = new(drawSize.x * (flipX ? -1f : 1f), drawSize.y);
             float rotationDeg = def.meshRender.ignoreBodyRotation || !Props.followParentRotation ? 0f : facing.AsAngle;
             targetAnimator.NotifyWorldTransform(new Vector2(drawPos.x, drawPos.z), rotationDeg, signedScale);
@@ -242,6 +299,11 @@ namespace SpriteEvo
             AltitudeLayer resolvedLayer = Props.altitudeLayer ?? parent.def.altitudeLayer;
             float baseAltitude = resolvedLayer.AltitudeFor() + Props.altitudeOffset;
             Thing target = follow.target;
+            if (target != null && target.Destroyed)
+            {
+                follow.Clear();
+                target = null;
+            }
             if (target == null)
             {
                 Vector3 parentPos = parent.DrawPos;
@@ -249,7 +311,7 @@ namespace SpriteEvo
                 return true;
             }
 
-            if (target.Destroyed || !target.Spawned || target.Map != parent.Map)
+            if (!target.Spawned || target.Map != parent.Map)
             {
                 worldPos = Vector3.zero;
                 return false;
@@ -280,7 +342,7 @@ namespace SpriteEvo
                     {
                         scaledFollowOffset.x = -scaledFollowOffset.x;
                     }
-                    resolvedFlipX = hostFlip ^ state.activeFlipX;
+                    resolvedFlipX = hostFlip ^ FlipX;
                 }
 
                 float resolvedY = (hasBoneWorld ? anchor.y : baseAltitude) + scaledFollowOffset.y;
@@ -335,12 +397,12 @@ namespace SpriteEvo
             return EvoRuntime.Hosts.CommitThingRecord(parent, Channel, this, record);
         }
 
-        internal override void PrepareVariantAnimator(SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId, SkeletonCompState.VariantAppearance prepared)
+        internal override void PrepareVariantAnimator(SkeletonAnimatorBase previousAnimator, SkeletonAnimatorBase nextAnimator, SpineSkeletonDef def, string variantId, SkeletonCompState.VariantAppearance prepared)
         {
             Rot4 logicalFacing = ResolveLogicalFacing();
             SkeletonHostUtil.UpdateHorizontalFacing(def.ResolveFlipMode(variantId), logicalFacing, ref prepared.lastHorizontalWest);
             nextAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(logicalFacing));
-            state.FilterAndApplyStateForVariant(nextAnimator, prepared);
+            state.FilterAndApplyStateForVariant(previousAnimator, nextAnimator, prepared);
             if (def.physics != null && def.physics.worldMotion && parent.Spawned)
             {
                 SyncWorldMotion(nextAnimator, def, variantId, logicalFacing, prepared.lastHorizontalWest);
@@ -358,6 +420,7 @@ namespace SpriteEvo
                 lastMotionMap = parent.Map;
                 SyncWorldMotion(targetModel.Animator, def, variantId, logicalFacing, state.lastHorizontalWest);
             }
+            SyncMapTickRegistration();
 
             FinalizeCreatedRecord(targetModel, def, variantId, expectedCommitSerial, restoredFromSave, SkeletonHostKind.MapThing, null, logicalFacing);
         }
@@ -374,19 +437,45 @@ namespace SpriteEvo
 
         internal override void ResetHostDrawState()
         {
-            lastAdvancedFrame = -1;
+            lastSyncedVisualFrame = -1;
+        }
+
+        protected override void OnVariantChanged(bool animatorSwapped)
+        {
+            lastSyncedVisualFrame = -1;
+            if (parent != null && !parent.Destroyed)
+            {
+                UpdateHorizontalFacing(ResolveLogicalFacing());
+            }
+        }
+
+        internal override void OnLiveDefRenderRefresh()
+        {
+            lastSyncedVisualFrame = -1;
+            if (parent != null && !parent.Destroyed)
+            {
+                UpdateHorizontalFacing(ResolveLogicalFacing());
+            }
         }
 
         internal override void ReleaseInstance(bool unregister)
         {
-            EvoRuntime.Hosts.UnregisterSceneResettable(this);
+            if (unregister)
+            {
+                EvoRuntime.Hosts.UnregisterSceneResettable(this);
+                if (registeredTickMap != null)
+                {
+                    EvoRuntime.Hosts.UnregisterMapDirect(registeredTickMap, this);
+                    registeredTickMap = null;
+                }
+            }
 
             BehaviorRunner runner = behaviorRunner;
             SkeletonHostRecord currentModel = hostRecord;
             behaviorRunner = null;
             hostRecord = null;
             lastMotionMap = null;
-            lastAdvancedFrame = -1;
+            lastSyncedVisualFrame = -1;
 
             try
             {

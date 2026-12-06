@@ -9,7 +9,7 @@ using Verse;
 
 namespace SpriteEvo.UI
 {
-    public enum SkelDetailsTab : byte
+    public enum SkeletonDetailsTab : byte
     {
         Data = 0,
         Runtime = 1,
@@ -30,7 +30,7 @@ namespace SpriteEvo.UI
         readonly List<SkeletonConstraintInfo> cachedConstraints = [];
         readonly List<string> cachedEvents = [];
 
-        SkelDetailsTab activeTab = SkelDetailsTab.Anim;
+        SkeletonDetailsTab activeTab = SkeletonDetailsTab.Anim;
         Vector2 scrollPosition;
         float lastContentHeight = 500f;
 
@@ -61,7 +61,7 @@ namespace SpriteEvo.UI
 
         public void SwitchToInspectTab()
         {
-            activeTab = SkelDetailsTab.Inspect;
+            activeTab = SkeletonDetailsTab.Inspect;
             scrollPosition = Vector2.zero;
         }
 
@@ -84,30 +84,30 @@ namespace SpriteEvo.UI
             }
 
             bool hasMeshRender = target.Def?.meshRender != null;
-            if (!hasMeshRender && activeTab == SkelDetailsTab.MeshRender)
+            if (!hasMeshRender && activeTab == SkeletonDetailsTab.MeshRender)
             {
-                activeTab = SkelDetailsTab.Anim;
+                activeTab = SkeletonDetailsTab.Anim;
             }
 
             float tabCount = hasMeshRender ? 5f : 4f;
             float tabW = (inner.width - ((tabCount - 1f) * 2f)) / tabCount;
             float tabY = inner.y;
             float tabX = inner.x;
-            if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), "Anim", activeTab == SkelDetailsTab.Anim))
+            if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), "Anim", activeTab == SkeletonDetailsTab.Anim))
             {
-                activeTab = SkelDetailsTab.Anim;
+                activeTab = SkeletonDetailsTab.Anim;
                 scrollPosition = Vector2.zero;
             }
             tabX += tabW + 2f;
-            if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), "Data", activeTab == SkelDetailsTab.Data))
+            if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), "Data", activeTab == SkeletonDetailsTab.Data))
             {
-                activeTab = SkelDetailsTab.Data;
+                activeTab = SkeletonDetailsTab.Data;
                 scrollPosition = Vector2.zero;
             }
             tabX += tabW + 2f;
-            if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), "Runtime", activeTab == SkelDetailsTab.Runtime))
+            if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), "Runtime", activeTab == SkeletonDetailsTab.Runtime))
             {
-                activeTab = SkelDetailsTab.Runtime;
+                activeTab = SkeletonDetailsTab.Runtime;
                 scrollPosition = Vector2.zero;
             }
             tabX += tabW + 2f;
@@ -117,23 +117,23 @@ namespace SpriteEvo.UI
                 SkelSelectionKind.Slot => "Inspect·S",
                 _ => "Inspect"
             };
-            if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), inspectTabTitle, activeTab == SkelDetailsTab.Inspect))
+            if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), inspectTabTitle, activeTab == SkeletonDetailsTab.Inspect))
             {
-                activeTab = SkelDetailsTab.Inspect;
+                activeTab = SkeletonDetailsTab.Inspect;
                 scrollPosition = Vector2.zero;
             }
             if (hasMeshRender)
             {
                 tabX += tabW + 2f;
-                if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), "Render", activeTab == SkelDetailsTab.MeshRender))
+                if (SkelInspectorUi.DrawTab(new Rect(tabX, tabY, tabW, 24f), "Render", activeTab == SkeletonDetailsTab.MeshRender))
                 {
-                    activeTab = SkelDetailsTab.MeshRender;
+                    activeTab = SkeletonDetailsTab.MeshRender;
                     scrollPosition = Vector2.zero;
                 }
             }
 
             Rect bodyRect = new(inner.x, tabY + 30f, inner.width, Mathf.Max(60f, inner.yMax - (tabY + 30f)));
-            if (activeTab == SkelDetailsTab.Anim)
+            if (activeTab == SkeletonDetailsTab.Anim)
             {
                 previewPane.DrawAnimationsTab(bodyRect, target);
                 return;
@@ -146,16 +146,16 @@ namespace SpriteEvo.UI
             float w = Mathf.Max(120f, viewRect.width - 2f);
             switch (activeTab)
             {
-                case SkelDetailsTab.Data:
+                case SkeletonDetailsTab.Data:
                     y = DrawDataTab(y, w, target, preparedUiInstance);
                     break;
-                case SkelDetailsTab.Runtime:
+                case SkeletonDetailsTab.Runtime:
                     y = DrawRuntimeTab(y, w, target);
                     break;
-                case SkelDetailsTab.Inspect:
-                    y = DrawInspectTab(y, w, target, treePane, bones, slots);
+                case SkeletonDetailsTab.Inspect:
+                    y = DrawInspectTab(y, w, target, treePane, preparedUiInstance, bones, slots);
                     break;
-                case SkelDetailsTab.MeshRender:
+                case SkeletonDetailsTab.MeshRender:
                     if (hasMeshRender)
                     {
                         y = DrawMeshRenderTab(y, w, target);
@@ -310,11 +310,12 @@ namespace SpriteEvo.UI
                     }
                 }
 
-                // 约束只读列表
-                animator.GetConstraints(cachedConstraints);
+                // 约束只读列表（收起时仅展示 stats 计数，避免每帧构造约束说明字符串）
+                int totalConstraints = stats.IkConstraintCount + stats.TransformConstraintCount + stats.PathConstraintCount + stats.PhysicsConstraintCount;
                 y += 4f;
-                if (SkelInspectorUi.DrawFoldoutHeader(0f, ref y, w, "Constraints", cachedConstraints.Count.ToString(), ref constraintsExpanded))
+                if (SkelInspectorUi.DrawFoldoutHeader(0f, ref y, w, "Constraints", totalConstraints.ToString(), ref constraintsExpanded))
                 {
+                    animator.GetConstraints(cachedConstraints);
                     if (cachedConstraints.Count == 0)
                     {
                         DrawMutedRow(ref y, w, "No constraints defined");
@@ -338,11 +339,11 @@ namespace SpriteEvo.UI
                     }
                 }
 
-                // 资产事件定义列表
-                animator.GetEvents(cachedEvents);
+                // 资产事件定义列表（收起时仅显示 stats 计数）
                 y += 4f;
-                if (SkelInspectorUi.DrawFoldoutHeader(0f, ref y, w, "Events", cachedEvents.Count.ToString(), ref eventsExpanded))
+                if (SkelInspectorUi.DrawFoldoutHeader(0f, ref y, w, "Events", stats.EventCount.ToString(), ref eventsExpanded))
                 {
+                    animator.GetEvents(cachedEvents);
                     if (cachedEvents.Count == 0)
                     {
                         DrawMutedRow(ref y, w, "No events defined in SkeletonData");
@@ -418,15 +419,16 @@ namespace SpriteEvo.UI
             if (target.CanSwitchVariant)
             {
                 SkeletonDefBase def = target.Def;
-                string variantLabel = string.IsNullOrEmpty(target.VariantId) ? "<Default>" : target.VariantId;
+                string variantLabel = string.IsNullOrEmpty(target.VariantId) ? "<Base Asset>" : target.VariantId;
                 SkelInspectorUi.DrawFieldLabel(new Rect(4f, y, LabelWidth, 22f), "Variant");
                 if (SkelInspectorUi.DrawDropdownButton(new Rect(valX, y, valW, 22f), variantLabel, true))
                 {
                     List<FloatMenuOption> options = [];
-                    if (def.ResolveAssetForFacing(Rot4.South, null) != null)
+                    if (target.IsDefPreview && def.asset != null)
                     {
-                        options.Add(new FloatMenuOption("<Default>", () => target.TryAssignVariant(null)));
+                        options.Add(new FloatMenuOption("<Base Asset>", () => target.TryAssignVariant(null)));
                     }
+                    options.Add(new FloatMenuOption("<Auto Initial>", () => target.TryAssignAutoVariant()));
                     for (int index = 0; index < def.variants.Count; index++)
                     {
                         SkeletonModelVariant variant = def.variants[index];
@@ -569,6 +571,7 @@ namespace SpriteEvo.UI
             float w,
             SkelInspectorTarget target,
             SkelInspectorTreePane treePane,
+            ISkeletonInstance preparedUiInstance,
             List<SkeletonBoneInfo> bones,
             List<SkeletonSlotInfo> slots)
         {
@@ -581,7 +584,7 @@ namespace SpriteEvo.UI
             if (treePane.SelectionKind == SkelSelectionKind.Slot &&
                 TryFindSlot(slots, treePane.SelectedSlotName, out SkeletonSlotInfo selectedSlot))
             {
-                return DrawSlotInspect(y, w, target, treePane, bones, selectedSlot);
+                return DrawSlotInspect(y, w, target, treePane, preparedUiInstance, bones, selectedSlot);
             }
 
             DrawMutedRow(ref y, w, "Select a bone or slot in the left panel to inspect details.");
@@ -680,6 +683,7 @@ namespace SpriteEvo.UI
             float w,
             SkelInspectorTarget target,
             SkelInspectorTreePane treePane,
+            ISkeletonInstance preparedUiInstance,
             List<SkeletonBoneInfo> bones,
             in SkeletonSlotInfo slot)
         {
@@ -733,9 +737,23 @@ namespace SpriteEvo.UI
                 controller.SetSlotColor(slot.Name, tint);
             }
 
-            // 附件内联单选列表
-            SkeletonAnimatorBase animator = target.Animator;
-            animator.GetSlotAttachmentInfos(slot.Name, cachedAttachmentInfos);
+            // 附件内联单选列表（与槽位读取同一个预览实例，按后端实际附件引用判定选中态）
+            if (preparedUiInstance != null)
+            {
+                preparedUiInstance.GetSlotAttachmentInfos(slot.Name, cachedAttachmentInfos);
+            }
+            else
+            {
+                SkeletonAnimatorBase animator = target.Animator;
+                if (animator != null && !animator.IsDisposed)
+                {
+                    animator.GetSlotAttachmentInfos(slot.Name, cachedAttachmentInfos);
+                }
+                else
+                {
+                    cachedAttachmentInfos.Clear();
+                }
+            }
             y += 6f;
             y = SkelInspectorUi.DrawSectionHeader(0f, y, w, "Attachments", $"{cachedAttachmentInfos.Count} Available");
 
@@ -753,7 +771,7 @@ namespace SpriteEvo.UI
             for (int index = 0; index < cachedAttachmentInfos.Count; index++)
             {
                 SkeletonAttachmentInfo att = cachedAttachmentInfos[index];
-                bool active = slot.CurrentAttachment == att.Name;
+                bool active = att.IsActive;
                 Rect row = new(0f, y, w, 21f);
                 Widgets.DrawBoxSolid(row, active ? SkelInspectorUi.RowSelectedBg : ((index & 1) == 0 ? SkelInspectorUi.CardBg : SkelInspectorUi.WellBg));
 
@@ -784,7 +802,19 @@ namespace SpriteEvo.UI
             SkeletonPhysicsProperties physics = def.physics;
             EnsureMeshRenderBuffers(def, meshRender, pawnRender);
 
-            y = SkelInspectorUi.DrawSectionHeader(0f, y, w, "MeshRender", def.defName);
+            y = SkelInspectorUi.DrawSectionHeader(0f, y, w, "MeshRender · Live Def Edit", def.defName);
+            Rect liveBannerRect = new(0f, y, w, 20f);
+            Widgets.DrawBoxSolid(
+                liveBannerRect,
+                new Color(SkelInspectorUi.AccentWarn.r, SkelInspectorUi.AccentWarn.g, SkelInspectorUi.AccentWarn.b, 0.35f));
+            Text.Font = GameFont.Tiny;
+            SkelInspectorUi.DrawTruncatedLabel(
+                new Rect(liveBannerRect.x + 6f, liveBannerRect.y, liveBannerRect.width - 12f, liveBannerRect.height),
+                "Live Def Edit: edits apply globally to all active instances of this Def",
+                SkelInspectorUi.TextPrimary,
+                TextAnchor.MiddleLeft);
+            Text.Font = GameFont.Small;
+            y += 24f;
 
             float valX = LabelWidth + 6f;
             float avail = Mathf.Max(80f, w - valX);
@@ -798,18 +828,18 @@ namespace SpriteEvo.UI
             changed |= DrawVector3Row(ref y, avail, valX, "drawOffset", ref meshRender.drawOffset, ref drawOffsetXBuf, ref drawOffsetYBuf, ref drawOffsetZBuf);
             changed |= DrawSteppedFloatRow(ref y, avail, valX, "slotDepth", ref meshRender.slotDepth, ref slotDepthBuf, 0.0005f, 0f);
 
-            // 朝向可见性规则选择
+            // 朝向可见性规则选择（属实例构建参数，变更后失效模型缓存）
             SkelInspectorUi.DrawFieldLabel(new Rect(4f, y, LabelWidth, 21f), "facingRule");
             string ruleLabel = meshRender.facingRule != null ? meshRender.facingRule.defName : "<None>";
             if (SkelInspectorUi.DrawDropdownButton(new Rect(valX, y, avail, 21f), ruleLabel, true))
             {
-                List<FloatMenuOption> options = [new FloatMenuOption("<None>", () => { meshRender.facingRule = null; target.RefreshAfterMeshRenderEdit(); })];
+                List<FloatMenuOption> options = [new FloatMenuOption("<None>", () => { meshRender.facingRule = null; target.RefreshAfterStructuralRenderEdit(); })];
                 List<SpineFacingRuleDef> rules = DefDatabase<SpineFacingRuleDef>.AllDefsListForReading;
                 for (int i = 0; i < rules.Count; i++)
                 {
                     SpineFacingRuleDef candidate = rules[i];
                     if (candidate == null) continue;
-                    options.Add(new FloatMenuOption(candidate.defName, () => { meshRender.facingRule = candidate; target.RefreshAfterMeshRenderEdit(); }));
+                    options.Add(new FloatMenuOption(candidate.defName, () => { meshRender.facingRule = candidate; target.RefreshAfterStructuralRenderEdit(); }));
                 }
                 Find.WindowStack.Add(new FloatMenu(options));
             }
@@ -928,21 +958,26 @@ namespace SpriteEvo.UI
             }
             y += 25f;
 
-            // 渲染标志位行
+            // 渲染标志位行（Clipping / WorldMot 属实例构建参数，IgnRot 属渲染参数）
+            bool structuralChanged = false;
             float flagW = avail / 3f;
             SkelInspectorUi.DrawFieldLabel(new Rect(4f, y, LabelWidth, 20f), "Flags");
-            if (SkelInspectorUi.DrawCompactToggle(new Rect(valX, y, flagW, 20f), "Clipping", ref meshRender.useClipping)) changed = true;
-            if (physics != null && SkelInspectorUi.DrawCompactToggle(new Rect(valX + flagW, y, flagW, 20f), "WorldMot", ref physics.worldMotion)) changed = true;
+            if (SkelInspectorUi.DrawCompactToggle(new Rect(valX, y, flagW, 20f), "Clipping", ref meshRender.useClipping)) structuralChanged = true;
+            if (physics != null && SkelInspectorUi.DrawCompactToggle(new Rect(valX + flagW, y, flagW, 20f), "WorldMot", ref physics.worldMotion)) structuralChanged = true;
             if (SkelInspectorUi.DrawCompactToggle(new Rect(valX + (flagW * 2f), y, flagW, 20f), "IgnRot", ref meshRender.ignoreBodyRotation)) changed = true;
             y += 28f;
 
-            if (changed)
+            if (structuralChanged)
+            {
+                target.RefreshAfterStructuralRenderEdit();
+            }
+            else if (changed)
             {
                 target.RefreshAfterMeshRenderEdit();
             }
 
             float halfW = (w - 4f) * 0.5f;
-            if (SkelInspectorUi.DrawFlatButton(new Rect(0f, y, halfW, 24f), "Refresh Map", false, true))
+            if (SkelInspectorUi.DrawFlatButton(new Rect(0f, y, halfW, 24f), "Refresh All", false, true))
             {
                 target.RefreshAfterMeshRenderEdit();
             }

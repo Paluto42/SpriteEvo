@@ -59,6 +59,7 @@ namespace SpriteEvo.Runtime
         public string Name;
         public SkeletonAttachmentKind Kind;
         public bool FromSkin;
+        public bool IsActive;
     }
 
     public struct SkeletonAnimationInfo

@@ -68,7 +68,7 @@ public static class SkeletonDraw
                 {
                     if (!StillValid() || index >= meshes.Count) return;
 
-                    Mesh mesh = meshes.GetMesh(index);
+                    Mesh mesh = meshes.GetOutlineMesh(index);
                     Material outlineMat = meshes.GetOutlineMaterial(index);
                     if (mesh == null || outlineMat == null) continue;
 

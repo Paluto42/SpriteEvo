@@ -25,9 +25,9 @@ This project is built for RimWorld mod authors who need:
 - Bundles both Spine 3.8 and 4.2 runtimes behind unified C# APIs, XML Defs, and save serialization, allowing both versions to be mixed freely (supports `3.8.x` and `4.2.x` exports only; `4.0` and `4.1` are not supported).
 - Supports four attachment targets: pawns (`CompSkeletonPawn`), non-Pawn direct-drawn map objects (`CompSkeletonDirect`), map effects (`Mote_Skeleton` / `SubEffecter_Skeleton`), and UI views (`SkeletonGraphic`, with direct RimWorld IMGUI rendering and `SubmitGeometry<T>` mesh output for external UI frameworks).
 - Currently supports three multi-facing setups (slot/bone filtering, direction-prefixed animation switching, and per-facing separate models) plus single-Def multi-model variants (`variants`).
-- Supports layered skin stacking, apparel-driven skin switching, slot tinting, cross-asset attachment borrowing, partial replacement with matching vanilla render-node hiding, and opt-in state save/load restoration (disabled by default so animation state machines rebuild cleanly on load).
-- Includes main-thread `EvoTask` async tasks synchronized with game pause and speed as a coroutine replacement, along with injectable/attachable `SkeletonBehavior` scripts for animation lifecycle control.
-- Includes an in-game Skeleton Inspector to follow selected map entities or browse all loaded model Defs, test track animations, inspect bone and slot hierarchies, switch skins and attachments, and monitor per-stage render timings.
+- Supports layered skin stacking, apparel-driven skin switching, slot tinting, cross-asset attachment borrowing, partial replacement with matching vanilla render-node hiding (`PawnRenderProperties` inherits `PawnRenderNodeProperties`, so `<pawnRender>` natively supports fields like `visibleFacing` and `subworkerClasses`), and opt-in state save/load restoration (disabled by default so animation state machines rebuild cleanly on load).
+- Includes main-thread `EvoTask` async tasks (with 1:1 game-tick waits synchronized with pause and speed plus real-time frame waits) as a coroutine replacement, along with attachable/injectable `SkeletonBehavior` scripts (`OnTick` / `ctx.NextTick` / `ctx.Delay` follow host visual stepping; override `OnGameTick` on demand for strict 1:1 game-tick execution with zero overhead when not overridden).
+- Includes an in-game Skeleton Inspector to follow selected map entities or browse all loaded model Defs, test track animations, inspect bone and slot hierarchies, switch skins and attachments, tune render settings via `Live Def Edit` (synchronizing all active instances of the same Def with XML export), and monitor per-stage render timings.
 - Optimized asset management with background-thread skeleton parsing and atlas decoding, on-demand main-thread GPU upload, configurable idle cache limits, and automatic release of unmanaged rendering resources on scene changes.
 
 ## Notes
@@ -82,6 +82,7 @@ SkeletonUtil.RegisterGlobalBehavior(static ctx =>
 
 > **Notes**
 > - `SpineAssetDef.runtimeVersion` defaults to `Spine42`; Spine 3.8 assets must set `Spine38` explicitly.
+> - `SpineAssetDef` resolves by descending `LoadFolders` priority and replaces the whole asset set (`.skel` / `.json` + `.atlas` + `.png`) atomically from a single folder rather than mixing files across folders.
 > - Custom `SkeletonBehavior` instances are created via `MemberwiseClone()`, so mutable runtime collection fields must be initialized in `OnAttach`.
 
 ## Documentation

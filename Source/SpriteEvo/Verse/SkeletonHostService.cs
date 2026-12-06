@@ -1,6 +1,7 @@
 using SpriteEvo.Assets;
 using SpriteEvo.Behaviors;
 using SpriteEvo.Runtime;
+using SpriteEvo.UI;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
@@ -21,7 +22,7 @@ namespace SpriteEvo
         public CompSkeletonPawn PawnOwner { get; }
         public CompSkeletonDirect DirectOwner { get; }
         public SpineSkeletonDef Def { get; }
-        public string VariantId { get; private set; }
+        public string VariantId => Handle?.VariantId;
         public SkeletonAnimatorBase Animator { get; private set; }
         public SkeletonHandle Handle { get; }
         public bool IsDisposed => disposed || Animator == null || Animator.IsDisposed;
@@ -39,7 +40,6 @@ namespace SpriteEvo
             PawnOwner = pawnOwner;
             DirectOwner = directOwner;
             Def = def;
-            VariantId = variantId;
             Animator = animator;
 
             SkeletonHostKind hostKind = pawnOwner != null ? SkeletonHostKind.MapPawn : SkeletonHostKind.MapThing;
@@ -53,7 +53,6 @@ namespace SpriteEvo
         {
             SkeletonAnimatorBase previous = Animator;
             Animator = nextAnimator;
-            VariantId = nextVariantId;
             Handle.VariantId = nextVariantId;
             return previous;
         }
@@ -96,9 +95,21 @@ namespace SpriteEvo
             }
         }
 
+        sealed class MapHostBucket
+        {
+            public readonly List<CompSkeletonPawn> Pawns = [];
+            public readonly List<CompSkeletonDirect> Directs = [];
+
+            public bool IsEmpty => Pawns.Count == 0 && Directs.Count == 0;
+        }
+
         readonly AssetLoadService assetLoadService;
         readonly Dictionary<EntityChannelKey<Pawn>, SkeletonHostRecord> pawnRecords = new(new ChannelComparer<Pawn>());
         readonly Dictionary<EntityChannelKey<Thing>, SkeletonHostRecord> thingRecords = new(new ChannelComparer<Thing>());
+        readonly Dictionary<Map, MapHostBucket> mapBuckets = new(ReferenceEqualityComparer.Instance);
+        readonly Dictionary<Map, List<CompSkeletonBase>> pendingMapRemovals = new(ReferenceEqualityComparer.Instance);
+        readonly List<CompSkeletonPawn> tickPawnScratch = [];
+        readonly List<CompSkeletonDirect> tickDirectScratch = [];
         readonly ConditionalWeakTable<Pawn, CompSkeletonPawn[]> pawnComps = [];
         readonly HashSet<ISceneResettable> sceneResettables = new(ReferenceEqualityComparer.Instance);
         readonly HashSet<SkeletonHandle> activeUiHandles = new(ReferenceEqualityComparer.Instance);
@@ -106,6 +117,7 @@ namespace SpriteEvo
 
         int sceneGeneration;
         bool isClearing;
+        bool processingMapTicks;
 
         class ChannelComparer<T> : IEqualityComparer<EntityChannelKey<T>> where T : class
         {
@@ -181,16 +193,206 @@ namespace SpriteEvo
             pawnComps.AddOrUpdate(pawn, remaining);
         }
 
+        public void RegisterMapPawn(Map map, CompSkeletonPawn comp)
+        {
+            if (isClearing || map == null || comp == null) return;
+
+            if (!mapBuckets.TryGetValue(map, out MapHostBucket bucket))
+            {
+                bucket = new MapHostBucket();
+                mapBuckets.Add(map, bucket);
+            }
+            if (!bucket.Pawns.Contains(comp))
+            {
+                bucket.Pawns.Add(comp);
+            }
+        }
+
+        public void UnregisterMapPawn(Map map, CompSkeletonPawn comp)
+        {
+            if (map == null || comp == null || !mapBuckets.TryGetValue(map, out MapHostBucket bucket)) return;
+
+            bucket.Pawns.Remove(comp);
+            if (bucket.IsEmpty)
+            {
+                mapBuckets.Remove(map);
+            }
+        }
+
+        public void RegisterMapDirect(Map map, CompSkeletonDirect comp)
+        {
+            if (isClearing || map == null || comp == null) return;
+
+            if (!mapBuckets.TryGetValue(map, out MapHostBucket bucket))
+            {
+                bucket = new MapHostBucket();
+                mapBuckets.Add(map, bucket);
+            }
+            if (!bucket.Directs.Contains(comp))
+            {
+                bucket.Directs.Add(comp);
+            }
+        }
+
+        public void UnregisterMapDirect(Map map, CompSkeletonDirect comp)
+        {
+            if (map == null || comp == null || !mapBuckets.TryGetValue(map, out MapHostBucket bucket)) return;
+
+            bucket.Directs.Remove(comp);
+            if (bucket.IsEmpty)
+            {
+                mapBuckets.Remove(map);
+            }
+        }
+
+        // 按本帧逻辑 Tick 推进该地图上活跃的骨骼行为与轨道，不以相机视野矩形裁剪逻辑时钟。
+        public void ProcessMapLogicalTicks(Map map, int ticksPassed)
+        {
+            if (isClearing || ticksPassed <= 0 || map == null || !mapBuckets.TryGetValue(map, out MapHostBucket bucket) || bucket.IsEmpty)
+            {
+                return;
+            }
+
+            List<CompSkeletonPawn> pawns;
+            List<CompSkeletonDirect> directs;
+            bool ownsScratch = !processingMapTicks;
+            if (ownsScratch)
+            {
+                processingMapTicks = true;
+                tickPawnScratch.Clear();
+                tickDirectScratch.Clear();
+                tickPawnScratch.AddRange(bucket.Pawns);
+                tickDirectScratch.AddRange(bucket.Directs);
+                pawns = tickPawnScratch;
+                directs = tickDirectScratch;
+            }
+            else
+            {
+                pawns = [.. bucket.Pawns];
+                directs = [.. bucket.Directs];
+            }
+
+            try
+            {
+                for (int index = 0; index < pawns.Count; index++)
+                {
+                    CompSkeletonPawn comp = pawns[index];
+                    if (comp.IsDestroyed || comp.parent is not Pawn { Spawned: true, Suspended: false } pawn || !ReferenceEquals(pawn.Map, map))
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        comp.ProcessMapLogicalTicks(ticksPassed);
+                    }
+                    catch (Exception exception)
+                    {
+                        Log.Error($"[SpriteEvo] Exception while ticking Pawn skeleton '{pawn.ThingID}': {exception}");
+                    }
+                }
+
+                for (int index = 0; index < directs.Count; index++)
+                {
+                    CompSkeletonDirect comp = directs[index];
+                    if (comp.IsDestroyed || comp.parent is not { Spawned: true, Suspended: false } thing || !ReferenceEquals(thing.Map, map))
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        comp.ProcessMapLogicalTicks(ticksPassed);
+                    }
+                    catch (Exception exception)
+                    {
+                        Log.Error($"[SpriteEvo] Exception while ticking direct skeleton '{thing.ThingID}': {exception}");
+                    }
+                }
+            }
+            finally
+            {
+                if (ownsScratch)
+                {
+                    tickPawnScratch.Clear();
+                    tickDirectScratch.Clear();
+                    processingMapTicks = false;
+                }
+            }
+        }
+
+        // 在 MapDeiniter 清空地图引用前收集该地图上的已登记宿主，待 Deinit 完成后回收未走 DeSpawn 的直画与残留实例。
+        public void PrepareMapRemoval(Map map)
+        {
+            if (isClearing || map == null) return;
+
+            HashSet<CompSkeletonBase> snapshot = null;
+            if (mapBuckets.TryGetValue(map, out MapHostBucket bucket))
+            {
+                for (int index = 0; index < bucket.Directs.Count; index++)
+                {
+                    snapshot ??= new HashSet<CompSkeletonBase>(ReferenceEqualityComparer.Instance);
+                    snapshot.Add(bucket.Directs[index]);
+                }
+                for (int index = 0; index < bucket.Pawns.Count; index++)
+                {
+                    snapshot ??= new HashSet<CompSkeletonBase>(ReferenceEqualityComparer.Instance);
+                    snapshot.Add(bucket.Pawns[index]);
+                }
+            }
+
+            foreach (KeyValuePair<EntityChannelKey<Thing>, SkeletonHostRecord> pair in thingRecords)
+            {
+                if (ReferenceEquals(pair.Key.Entity?.Map, map) && pair.Value.DirectOwner != null)
+                {
+                    snapshot ??= new HashSet<CompSkeletonBase>(ReferenceEqualityComparer.Instance);
+                    snapshot.Add(pair.Value.DirectOwner);
+                }
+            }
+
+            foreach (KeyValuePair<EntityChannelKey<Pawn>, SkeletonHostRecord> pair in pawnRecords)
+            {
+                if (ReferenceEquals(pair.Key.Entity?.Map, map) && pair.Value.PawnOwner != null)
+                {
+                    snapshot ??= new HashSet<CompSkeletonBase>(ReferenceEqualityComparer.Instance);
+                    snapshot.Add(pair.Value.PawnOwner);
+                }
+            }
+
+            if (snapshot != null)
+            {
+                pendingMapRemovals[map] = [.. snapshot];
+            }
+        }
+
+        public void FinishMapRemoval(Map map)
+        {
+            if (map == null) return;
+
+            mapBuckets.Remove(map);
+            if (!pendingMapRemovals.Remove(map, out List<CompSkeletonBase> hosts)) return;
+
+            for (int index = 0; index < hosts.Count; index++)
+            {
+                CompSkeletonBase comp = hosts[index];
+                if (comp == null || comp.IsDestroyed) continue;
+                // 若角色已在 Deinit 期间被转移到其他地图并重新落地，则跳过。
+                if (comp.parent != null && comp.parent.Spawned && !ReferenceEquals(comp.parent.Map, map)) continue;
+
+                try
+                {
+                    comp.ReleaseForMapRemoved();
+                }
+                catch (Exception exception)
+                {
+                    Log.Error($"[SpriteEvo] Failed to release skeleton host on map removal: {exception}");
+                }
+            }
+        }
+
         public bool TryGetComps(Pawn pawn, out ReadOnlySpan<CompSkeletonPawn> comps)
         {
             bool found = pawnComps.TryGetValue(pawn, out CompSkeletonPawn[] registered);
             comps = registered;
             return found;
-        }
-
-        public bool IsPawnChannelOwnedByOther(Pawn pawn, string channel, CompSkeletonPawn owner)
-        {
-            return IsChannelOwnedByOther(pawnRecords, pawn, channel, owner, static record => record.PawnOwner, "Pawn");
         }
 
         public bool TryCreatePawnCandidate(Pawn pawn, CompSkeletonPawn owner, SpineSkeletonDef def, string variantId, out SkeletonHostRecord record)
@@ -206,11 +408,6 @@ namespace SpriteEvo
                 throw new ArgumentException("Candidate does not match the component or its channel.", nameof(record));
             }
             return CommitRecord(pawnRecords, pawn, channel, record, owner);
-        }
-
-        public bool IsThingChannelOwnedByOther(Thing thing, string channel, CompSkeletonDirect owner)
-        {
-            return IsChannelOwnedByOther(thingRecords, thing, channel, owner, static record => record.DirectOwner, "Thing");
         }
 
         public bool TryCreateThingCandidate(Thing thing, CompSkeletonDirect owner, SpineSkeletonDef def, string variantId, out SkeletonHostRecord record)
@@ -235,16 +432,22 @@ namespace SpriteEvo
             ArgumentNullException.ThrowIfNull(owner);
             ArgumentNullException.ThrowIfNull(def);
             string channel = def.ResolveChannel();
-            if (!ReferenceEquals(owner.parent, entity) || owner.Channel != channel)
+            if (!ReferenceEquals(owner.parent, entity))
             {
-                throw new ArgumentException("The component does not belong to the requested entity and channel.", nameof(owner));
+                throw new ArgumentException("The component does not belong to the requested entity.", nameof(owner));
+            }
+            if (owner.Channel != channel)
+            {
+                Log.ErrorOnce(
+                    $"[SpriteEvo] SpineSkeletonDef '{def.defName}' (channel '{channel}') does not match component channel '{owner.Channel}' on {entityKind} {entity.ThingID}.",
+                    Gen.HashCombine(def.GetHashCode(), owner.Channel.GetHashCode()));
+                return false;
             }
             if (isClearing) return false;
 
             int generation = sceneGeneration;
-            bool strict = !def.HasVariants;
             if (IsChannelOwnedByOther(table, entity, channel, owner, ownerSelector, entityKind) ||
-                !TryCreateAnimator(def, variantId, strict, out SkeletonAnimatorBase animator))
+                !TryCreateAnimator(def, variantId, true, out SkeletonAnimatorBase animator))
             {
                 return false;
             }
@@ -279,8 +482,9 @@ namespace SpriteEvo
         {
             animator = null;
             if (isClearing || def == null) return false;
+            if (def.HasVariants && def.asset == null && string.IsNullOrEmpty(variantId)) return false;
 
-            return SkeletonAnimatorBase.TryCreate(def.ToModel(variantId, strictValidation), assetLoadService, out animator);
+            return SkeletonAnimatorBase.TryCreate(def.ToModel(variantId), assetLoadService, strictValidation, out animator);
         }
 
         internal void RegisterEffectHandle(SkeletonHandle handle)
@@ -357,6 +561,103 @@ namespace SpriteEvo
             ReleaseRecord(pawnRecords, pawn, channel, record);
         }
 
+        internal void RefreshHostsForDef(SkeletonDefBase def, bool structural)
+        {
+            if (!UnityData.IsInMainThread || isClearing || def == null) return;
+
+            HashSet<CompSkeletonPawn> matchedPawns = null;
+            foreach (SkeletonHostRecord record in pawnRecords.Values)
+            {
+                if (!record.IsDisposed && ReferenceEquals(record.Def, def) && record.PawnOwner != null)
+                {
+                    matchedPawns ??= new(ReferenceEqualityComparer.Instance);
+                    matchedPawns.Add(record.PawnOwner);
+                }
+            }
+            foreach (MapHostBucket bucket in mapBuckets.Values)
+            {
+                for (int index = 0; index < bucket.Pawns.Count; index++)
+                {
+                    CompSkeletonPawn pawnComp = bucket.Pawns[index];
+                    if (pawnComp != null && ReferenceEquals(pawnComp.ActiveSkeletonDef, def))
+                    {
+                        matchedPawns ??= new(ReferenceEqualityComparer.Instance);
+                        matchedPawns.Add(pawnComp);
+                    }
+                }
+            }
+            if (matchedPawns != null)
+            {
+                foreach (CompSkeletonPawn pawnComp in matchedPawns)
+                {
+                    pawnComp.RefreshForLiveDefEdit(structural);
+                }
+            }
+
+            HashSet<CompSkeletonDirect> matchedDirects = null;
+            foreach (SkeletonHostRecord record in thingRecords.Values)
+            {
+                if (!record.IsDisposed && ReferenceEquals(record.Def, def) && record.DirectOwner != null)
+                {
+                    matchedDirects ??= new(ReferenceEqualityComparer.Instance);
+                    matchedDirects.Add(record.DirectOwner);
+                }
+            }
+            foreach (MapHostBucket bucket in mapBuckets.Values)
+            {
+                for (int index = 0; index < bucket.Directs.Count; index++)
+                {
+                    CompSkeletonDirect directComp = bucket.Directs[index];
+                    if (directComp != null && ReferenceEquals(directComp.ActiveSkeletonDef, def))
+                    {
+                        matchedDirects ??= new(ReferenceEqualityComparer.Instance);
+                        matchedDirects.Add(directComp);
+                    }
+                }
+            }
+            if (matchedDirects != null)
+            {
+                foreach (CompSkeletonDirect directComp in matchedDirects)
+                {
+                    directComp.RefreshForLiveDefEdit(structural);
+                }
+            }
+
+            List<SkeletonGraphic> matchedGraphics = null;
+            foreach (SkeletonHandle handle in activeUiHandles)
+            {
+                if (handle.IsActive && ReferenceEquals(handle.Def, def) && handle.RawTarget is SkeletonGraphic graphic)
+                {
+                    matchedGraphics ??= [];
+                    matchedGraphics.Add(graphic);
+                }
+            }
+            if (matchedGraphics != null)
+            {
+                for (int index = 0; index < matchedGraphics.Count; index++)
+                {
+                    matchedGraphics[index].RefreshForLiveDefEdit(structural);
+                }
+            }
+
+            List<Mote_Skeleton> matchedEffects = null;
+            foreach (SkeletonHandle handle in activeEffectHandles)
+            {
+                if (handle.IsActive && ReferenceEquals(handle.Def, def) && handle.RawTarget is Mote_Skeleton mote)
+                {
+                    matchedEffects ??= [];
+                    matchedEffects.Add(mote);
+                }
+            }
+            if (matchedEffects != null)
+            {
+                for (int index = 0; index < matchedEffects.Count; index++)
+                {
+                    matchedEffects[index].RefreshForLiveDefEdit(structural);
+                }
+            }
+        }
+
         public void Clear()
         {
             if (isClearing) return;
@@ -384,6 +685,9 @@ namespace SpriteEvo
 
                 DisposeAllRecords(pawnRecords);
                 DisposeAllRecords(thingRecords);
+                BehaviorRunner.ClearActiveGameTickRunners();
+                mapBuckets.Clear();
+                pendingMapRemovals.Clear();
                 pawnComps.Clear();
                 PawnDrawCommitScope.Clear();
                 activeUiHandles.RemoveWhere(static handle => !handle.IsActive);

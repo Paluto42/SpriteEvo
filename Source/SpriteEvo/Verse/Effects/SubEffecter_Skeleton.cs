@@ -35,6 +35,7 @@ namespace SpriteEvo
     public class SubEffecter_Skeleton : SubEffecter
     {
         readonly List<Mote_Skeleton> activeMotes = [];
+        Vector3? lastOffset;
         int ticksUntilSpawn;
         int spawnedCount;
 
@@ -49,7 +50,7 @@ namespace SpriteEvo
 
             if (!skeletonDef.continuous || skeletonDef.makeMoteOnSubtrigger)
             {
-                SpawnBurst(skeletonDef, A, B);
+                SpawnBurst(skeletonDef, A, B, overrideSpawnTick);
             }
         }
 
@@ -66,7 +67,7 @@ namespace SpriteEvo
             ticksUntilSpawn--;
             if (ticksUntilSpawn <= 0)
             {
-                SpawnBurst(skeletonDef, A, B);
+                SpawnBurst(skeletonDef, A, B, -1);
                 ticksUntilSpawn = skeletonDef.ticksBetweenMotes > 0 ? skeletonDef.ticksBetweenMotes : 1;
                 spawnedCount++;
             }
@@ -90,7 +91,7 @@ namespace SpriteEvo
             base.SubCleanup();
         }
 
-        void SpawnBurst(SubEffecterDef_Skeleton skeletonDef, TargetInfo A, TargetInfo B)
+        void SpawnBurst(SubEffecterDef_Skeleton skeletonDef, TargetInfo A, TargetInfo B, int overrideSpawnTick)
         {
             Map map = A.Map ?? B.Map;
             if (map == null) return;
@@ -157,7 +158,11 @@ namespace SpriteEvo
                     mote.rotationRate = skeletonDef.rotationRate.RandomInRange;
                     // 附着模式下高度偏移已由 AttachOffset.y 承载，避免同时写入 yOffset 导致高度叠加两次。
                     mote.yOffset = attachTarget != null ? 0f : sharedOffset.y + localOffset.y;
-                    if (skeletonDef.destroyMoteOnCleanup)
+                    if (overrideSpawnTick != -1)
+                    {
+                        mote.ApplyOverrideSpawnTick(overrideSpawnTick);
+                    }
+                    if (!mote.Destroyed && skeletonDef.destroyMoteOnCleanup)
                     {
                         activeMotes.Add(mote);
                     }
@@ -183,6 +188,17 @@ namespace SpriteEvo
                     }
                 case MoteSpawnLocType.RandomCellOnTarget:
                     return (!B.HasThing ? CellRect.CenteredOn(B.Cell, 0) : B.Thing.OccupiedRect()).RandomCell.ToVector3Shifted();
+                case MoteSpawnLocType.RandomDrawPosOnTarget:
+                    {
+                        if (B.HasThing && B.Thing.DrawSize != Vector2.one && B.Thing.DrawSize != Vector2.zero)
+                        {
+                            Vector2 rotatedSize = B.Thing.DrawSize.RotatedBy(B.Thing.Rotation);
+                            Vector3 randomOffset = new(rotatedSize.x * Rand.Value, 0f, rotatedSize.y * Rand.Value);
+                            return B.CenterVector3 + randomOffset - new Vector3(rotatedSize.x * 0.5f, 0f, rotatedSize.y * 0.5f);
+                        }
+                        Vector3 unitOffset = new(Rand.Value, 0f, Rand.Value);
+                        return B.CenterVector3 + unitOffset - new Vector3(0.5f, 0f, 0.5f);
+                    }
                 case MoteSpawnLocType.BetweenTouchingCells:
                     return A.Cell.ToVector3Shifted() + ((B.Cell - A.Cell).ToVector3().normalized * 0.5f);
                 default:
@@ -250,12 +266,23 @@ namespace SpriteEvo
                 }
             }
 
-            offset *= parentScale;
+            Vector3 scaledBase = offset * parentScale;
+            Vector3 resolved = scaledBase;
             if (skeletonDef.positionRadius > 0f)
             {
-                offset += Rand.InsideAnnulusVector3(skeletonDef.positionRadiusMin, skeletonDef.positionRadius) * parentScale;
+                for (int attempt = 0; attempt < 5; attempt++)
+                {
+                    resolved = scaledBase + (Rand.InsideAnnulusVector3(skeletonDef.positionRadiusMin, skeletonDef.positionRadius) * parentScale);
+                    if (skeletonDef.avoidLastPositionRadius < float.Epsilon ||
+                        !lastOffset.HasValue ||
+                        (resolved - lastOffset.Value).MagnitudeHorizontal() > skeletonDef.avoidLastPositionRadius)
+                    {
+                        break;
+                    }
+                }
             }
-            return offset;
+            lastOffset = resolved;
+            return resolved;
         }
 
         void PruneDestroyedMotes()

@@ -41,6 +41,7 @@ namespace SpriteEvo.UI
 
         readonly SkeletonHostKind hostKind;
         readonly bool resetOnSceneChange;
+        readonly Func<bool> drawValidPredicate;
         readonly List<AttachChainEntry> attachingChain = [];
         readonly List<GuiVertex> tmpVertices = [];
         readonly List<string> tmpApparelSkins = [];
@@ -50,6 +51,12 @@ namespace SpriteEvo.UI
         SkeletonAnimatorBase animator;
         BehaviorRunner behaviorRunner;
         SkeletonHandle handle;
+
+        SkeletonAnimatorBase activeDrawAnimator;
+        ISkeletonInstance activeDrawInstance;
+        int activeDrawCommitSerial;
+        int activeDrawGeometryVersion;
+        bool isDrawing;
 
         SpineSkeletonDef def;
         string activeVariantId;
@@ -91,6 +98,11 @@ namespace SpriteEvo.UI
                 hasAutoBounds = false;
                 Rot4 nextRot = ResolveBehaviorFacing();
                 UpdateHorizontalFacing(nextRot);
+                // 交互式 UI 切换朝向时同步活动面，确保显示面独有事件、姿态回调与轨道迁移均命中当前朝向。
+                if (!disposed && animator != null && !animator.IsDisposed)
+                {
+                    animator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(nextRot));
+                }
                 if (nextRot != previousRot)
                 {
                     behaviorRunner?.NotifyFacingChanged(nextRot);
@@ -136,7 +148,7 @@ namespace SpriteEvo.UI
             }
         }
 
-        [PublicApi("0.1.0", ApiStability.Experimental)]
+        [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
         public SkeletonHandle Handle => handle;
 
         public ISkeletonController Controller
@@ -163,6 +175,20 @@ namespace SpriteEvo.UI
         {
             this.hostKind = hostKind;
             this.resetOnSceneChange = resetOnSceneChange;
+            drawValidPredicate = IsCurrentDrawValid;
+        }
+
+        bool IsCurrentDrawValid()
+        {
+            SkeletonAnimatorBase expectedAnimator = activeDrawAnimator;
+            ISkeletonInstance expectedInstance = activeDrawInstance;
+            return !disposed &&
+                expectedAnimator != null &&
+                expectedInstance != null &&
+                ReferenceEquals(animator, expectedAnimator) &&
+                !expectedAnimator.IsDisposed &&
+                commitSerial == activeDrawCommitSerial &&
+                expectedInstance.GeometryVersion == activeDrawGeometryVersion;
         }
 
         public bool TrySetSkeleton(string skeletonDefName)
@@ -225,7 +251,7 @@ namespace SpriteEvo.UI
             int expectedBindingSerial = bindingSerial;
             int expectedCommitSerial = commitSerial;
             int expectedSceneGeneration = EvoRuntime.Hosts.SceneGeneration;
-            if (!EvoRuntime.Hosts.TryCreateAnimator(skeleton, targetVariantId, !skeleton.HasVariants, out SkeletonAnimatorBase nextAnimator))
+            if (!EvoRuntime.Hosts.TryCreateAnimator(skeleton, targetVariantId, true, out SkeletonAnimatorBase nextAnimator))
             {
                 return false;
             }
@@ -267,7 +293,9 @@ namespace SpriteEvo.UI
                 skinExplicitlySet = false;
                 timeScaleExplicitlySet = false;
                 lastHorizontalWest = false;
-                UpdateHorizontalFacing(ResolveBehaviorFacing());
+                Rot4 initialFacing = ResolveBehaviorFacing();
+                UpdateHorizontalFacing(initialFacing);
+                nextAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(initialFacing));
 
                 nextAnimator.AnimationCompleted += Notify_AnimationCompleted;
                 nextAnimator.AnimationEvent += Notify_AnimationEvent;
@@ -341,10 +369,20 @@ namespace SpriteEvo.UI
 
             if (activeVariantId == variantId) return true;
 
+            return TrySwapAnimatorInPlace(variantId, preserveTracks, true);
+        }
+
+        bool TrySwapAnimatorInPlace(string targetVariantId, bool preserveTracks, bool notifyVariantChanged)
+        {
+            if (!UnityData.IsInMainThread || disposed || detachDepth > 0 || def == null || animator == null || animator.IsDisposed || handle == null || !handle.IsActive)
+            {
+                return false;
+            }
+
             int expectedBindingSerial = bindingSerial;
             int expectedCommitSerial = commitSerial;
             int expectedSceneGeneration = EvoRuntime.Hosts.SceneGeneration;
-            if (!EvoRuntime.Hosts.TryCreateAnimator(def, variantId, false, out SkeletonAnimatorBase nextAnimator))
+            if (!EvoRuntime.Hosts.TryCreateAnimator(def, targetVariantId, false, out SkeletonAnimatorBase nextAnimator))
             {
                 return false;
             }
@@ -392,14 +430,15 @@ namespace SpriteEvo.UI
                 nextAnimator.SetPhysicsMixScale(previousAnimator.PhysicsMixScale);
                 ReplayExplicitSlotOverrides(nextAnimator, out List<string> attachments, out List<string> colors);
                 List<string> external = ReplayExplicitExternalAttachments(nextAnimator);
-                SkeletonHostUtil.ApplyApparelSkins(boundPawn, def, variantId, nextAnimator, tmpApparelSkins);
+                SkeletonHostUtil.ApplyApparelSkins(boundPawn, def, targetVariantId, nextAnimator, tmpApparelSkins);
                 if (poseModifier != null)
                 {
                     nextAnimator.SetPoseModifier(poseModifier);
                 }
+                nextAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(ResolveBehaviorFacing()));
                 if (preserveTracks)
                 {
-                    SkeletonCompState.MigrateTracks(previousAnimator, nextAnimator, def, variantId);
+                    SkeletonCompState.MigrateTracks(previousAnimator, nextAnimator, def, targetVariantId);
                 }
 
                 if (IsCommitAborted(expectedBindingSerial, swapSerial, expectedSceneGeneration) || !ReferenceEquals(animator, previousAnimator)) return false;
@@ -413,13 +452,15 @@ namespace SpriteEvo.UI
 
                 animator = nextAnimator;
                 committed = true;
-                activeVariantId = variantId;
+                activeVariantId = targetVariantId;
                 model = nextAnimator.Model;
                 hasAutoBounds = false;
-                UpdateHorizontalFacing(ResolveBehaviorFacing());
+                Rot4 initialFacing = ResolveBehaviorFacing();
+                UpdateHorizontalFacing(initialFacing);
+                nextAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(initialFacing));
                 if (handle != null)
                 {
-                    handle.VariantId = variantId;
+                    handle.VariantId = targetVariantId;
                 }
                 skinExplicitlySet = keepSkin;
                 if (attachments != null)
@@ -450,6 +491,7 @@ namespace SpriteEvo.UI
                 if (committed)
                 {
                     previousAnimator.Dispose();
+                    SkeletonControllerExtensions.CancelUnmigratedWaitersForController(this);
                 }
                 else
                 {
@@ -461,8 +503,27 @@ namespace SpriteEvo.UI
             }
 
             if (IsCommitAborted(expectedBindingSerial, swapSerial, expectedSceneGeneration)) return false;
-            behaviorRunner?.NotifyVariantChanged(previousVariantId, variantId);
+            if (notifyVariantChanged)
+            {
+                behaviorRunner?.NotifyVariantChanged(previousVariantId, targetVariantId);
+            }
             return bindingSerial == expectedBindingSerial && commitSerial == swapSerial && !disposed;
+        }
+
+        internal void RefreshForLiveDefEdit(bool structural)
+        {
+            if (!UnityData.IsInMainThread || disposed || detachDepth > 0 || def == null) return;
+
+            if (structural && animator != null && !animator.IsDisposed && handle != null && handle.IsActive)
+            {
+                if (TrySwapAnimatorInPlace(activeVariantId, true, false))
+                {
+                    return;
+                }
+            }
+
+            hasAutoBounds = false;
+            UpdateHorizontalFacing(ResolveBehaviorFacing());
         }
 
         public void ClearSkeleton()
@@ -565,38 +626,67 @@ namespace SpriteEvo.UI
 
         void DrawNative<T>(Rect rect, Color tint, bool clipToRect, T state, ResolveGraphicMaterial<T> resolveMaterial)
         {
-            if (Event.current == null || Event.current.type != EventType.Repaint) return;
+            if (isDrawing || Event.current == null || Event.current.type != EventType.Repaint) return;
 
-            Rect localFrame = new(-rect.width * 0.5f, -rect.height * 0.5f, rect.width, rect.height);
-            if (!TryPrepareFrame(in localFrame, 100f, out _, out ISkeletonInstance currentInstance, out SkeletonModel currentModel, out Vector2 origin, out Vector2 scale))
+            isDrawing = true;
+            try
             {
-                return;
-            }
+                Rect localFrame = new(-rect.width * 0.5f, -rect.height * 0.5f, rect.width, rect.height);
+                if (!TryPrepareFrame(in localFrame, 100f, out SkeletonAnimatorBase currentAnimator, out ISkeletonInstance currentInstance, out SkeletonModel currentModel, out Vector2 origin, out Vector2 scale))
+                {
+                    return;
+                }
 
-            Color32 skeletonColor = currentModel.MeshRender.SkeletonColor ?? new Color32(255, 255, 255, 255);
-            WaylithGraphicBridge.DrawInstance(currentInstance, skeletonColor, in rect, in origin, in scale, tint, clipToRect, Grayscale, state, resolveMaterial);
+                activeDrawAnimator = currentAnimator;
+                activeDrawInstance = currentInstance;
+                activeDrawCommitSerial = commitSerial;
+                activeDrawGeometryVersion = currentInstance.GeometryVersion;
+                try
+                {
+                    Color32 skeletonColor = currentModel.MeshRender.SkeletonColor ?? new Color32(255, 255, 255, 255);
+                    WaylithGraphicBridge.DrawInstance(currentInstance, skeletonColor, in rect, in origin, in scale, tint, clipToRect, Grayscale, state, resolveMaterial, drawValidPredicate);
+                }
+                finally
+                {
+                    activeDrawAnimator = null;
+                    activeDrawInstance = null;
+                }
+            }
+            finally
+            {
+                isDrawing = false;
+            }
         }
 
         // 顶点切片为复用缓冲，必须在回调内同步消费且不可对同一视图递归调用；按暗色连续段提交以支持 Tint Black。
         public virtual void SubmitGeometry<T>(Rect localRect, float referencePixelsPerUnit, T target, SubmitGraphicSegment<T> submit)
         {
-            if (submit == null || !TryPrepareFrame(in localRect, referencePixelsPerUnit, out SkeletonAnimatorBase currentAnimator, out ISkeletonInstance currentInstance, out SkeletonModel currentModel, out Vector2 origin, out Vector2 scale))
-            {
-                return;
-            }
+            if (isDrawing || submit == null) return;
 
-            Color32 light = currentModel.MeshRender.SkeletonColor ?? new Color32(255, 255, 255, 255);
-            Color baseTint = (Color)light * currentInstance.Color;
-            Color premultipliedTint = SkeletonColorMath.Premultiply(in baseTint);
-            Span<GuiVertex> triangle = stackalloc GuiVertex[3];
-            bool clipToRect = ClipToRect;
-
+            isDrawing = true;
             try
             {
+                if (!TryPrepareFrame(in localRect, referencePixelsPerUnit, out SkeletonAnimatorBase currentAnimator, out ISkeletonInstance currentInstance, out SkeletonModel currentModel, out Vector2 origin, out Vector2 scale))
+                {
+                    return;
+                }
+
+                int expectedCommitSerial = commitSerial;
+                int expectedGeometryVersion = currentInstance.GeometryVersion;
+                Color32 light = currentModel.MeshRender.SkeletonColor ?? new Color32(255, 255, 255, 255);
+                Color baseTint = (Color)light * currentInstance.Color;
+                Color premultipliedTint = SkeletonColorMath.Premultiply(in baseTint);
+                Span<GuiVertex> triangle = stackalloc GuiVertex[3];
+                bool clipToRect = ClipToRect;
+
                 int segmentCount = currentInstance.SegmentCount;
                 for (int segIndex = 0; segIndex < segmentCount; segIndex++)
                 {
-                    if (disposed || !ReferenceEquals(animator, currentAnimator) || currentAnimator.IsDisposed)
+                    if (disposed ||
+                        commitSerial != expectedCommitSerial ||
+                        !ReferenceEquals(animator, currentAnimator) ||
+                        currentAnimator.IsDisposed ||
+                        currentInstance.GeometryVersion != expectedGeometryVersion)
                     {
                         return;
                     }
@@ -640,7 +730,11 @@ namespace SpriteEvo.UI
                         {
                             submit(target, CollectionsMarshal.AsSpan(tmpVertices), segment.Texture, segment.BlendMode, pma, runDark);
                             tmpVertices.Clear();
-                            if (disposed || !ReferenceEquals(animator, currentAnimator) || currentAnimator.IsDisposed)
+                            if (disposed ||
+                                commitSerial != expectedCommitSerial ||
+                                !ReferenceEquals(animator, currentAnimator) ||
+                                currentAnimator.IsDisposed ||
+                                currentInstance.GeometryVersion != expectedGeometryVersion)
                             {
                                 return;
                             }
@@ -676,6 +770,7 @@ namespace SpriteEvo.UI
             finally
             {
                 tmpVertices.Clear();
+                isDrawing = false;
             }
         }
 
@@ -723,6 +818,11 @@ namespace SpriteEvo.UI
         #region ISkeletonController 公开转发
 
         bool IAnimationWaitTarget.CanWaitForAnimation => CanControlMainThread;
+
+        string IAnimationWaitTarget.NormalizeAnimationName(string animationName)
+        {
+            return CanControlMainThread ? animator.NormalizeAnimationName(animationName) : animationName;
+        }
 
         bool CanControlMainThread
         {
@@ -1055,12 +1155,28 @@ namespace SpriteEvo.UI
             behaviorRunner?.NotifyAnimationCompleted(track, animationName);
             if (disposed || bindingSerial != expectedBinding || commitSerial != expectedCommit) return;
 
-            SafeEventDispatch.Invoke(handlers, nameof(SkeletonGraphic), track, animationName);
+            SafeEventDispatch.Invoke(
+                handlers,
+                nameof(SkeletonGraphic),
+                track,
+                animationName,
+                (Self: this, Binding: expectedBinding, Commit: expectedCommit),
+                static state => !state.Self.disposed && state.Self.bindingSerial == state.Binding && state.Self.commitSerial == state.Commit);
         }
 
         void Notify_AnimationEvent(int track, string eventName)
         {
-            SafeEventDispatch.Invoke(eventHandlers, nameof(SkeletonGraphic), track, eventName);
+            if (disposed) return;
+
+            int expectedBinding = bindingSerial;
+            int expectedCommit = commitSerial;
+            SafeEventDispatch.Invoke(
+                eventHandlers,
+                nameof(SkeletonGraphic),
+                track,
+                eventName,
+                (Self: this, Binding: expectedBinding, Commit: expectedCommit),
+                static state => !state.Self.disposed && state.Self.bindingSerial == state.Binding && state.Self.commitSerial == state.Commit);
         }
 
         void Notify_AnimationEventData(SkeletonEventData eventData)
@@ -1071,7 +1187,12 @@ namespace SpriteEvo.UI
             behaviorRunner?.NotifyAnimationEvent(in eventData);
             if (disposed || bindingSerial != expectedBinding || commitSerial != expectedCommit) return;
 
-            SafeEventDispatch.Invoke(handlers, nameof(SkeletonGraphic), in eventData);
+            SafeEventDispatch.Invoke(
+                handlers,
+                nameof(SkeletonGraphic),
+                in eventData,
+                (Self: this, Binding: expectedBinding, Commit: expectedCommit),
+                static state => !state.Self.disposed && state.Self.bindingSerial == state.Binding && state.Self.commitSerial == state.Commit);
         }
 
         public float PhysicsWind => CanControlMainThread ? animator.PhysicsWind : 0f;

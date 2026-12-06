@@ -53,8 +53,6 @@ namespace SpriteEvo.UI
             }
         }
 
-        public bool HasAnimator => Animator != null && !Animator.IsDisposed;
-
         public SkeletonAnimatorBase Animator
         {
             get
@@ -311,14 +309,25 @@ namespace SpriteEvo.UI
 
         public bool TrySetPreviewDef(SkeletonDefBase def, string variantId)
         {
+            return TrySetPreviewDef(def, variantId, true, false);
+        }
+
+        public bool TrySetPreviewDef(SkeletonDefBase def, string variantId, bool autoSelectInitialVariant, bool preservePlayback)
+        {
             if (def == null) return false;
 
             string resolvedVariant = !string.IsNullOrEmpty(variantId)
                 ? variantId
-                : (def.HasVariants ? def.SelectInitialVariant(null)?.id : null);
+                : (autoSelectInitialVariant && def.HasVariants ? def.SelectInitialVariant(null)?.id : null);
             if (!EvoRuntime.Hosts.TryCreateAnimator(def, resolvedVariant, false, out SkeletonAnimatorBase created))
             {
                 return false;
+            }
+
+            bool migratedTracks = false;
+            if (preservePlayback && previewAnimator != null && !previewAnimator.IsDisposed)
+            {
+                migratedTracks = MigratePreviewPlayback(previewAnimator, created);
             }
 
             Clear();
@@ -326,11 +335,19 @@ namespace SpriteEvo.UI
             PreviewDef = def;
             PreviewVariantId = resolvedVariant;
             previewAnimator = created;
-            EnsureDefaultPreviewAnimation(created);
+            if (!migratedTracks)
+            {
+                EnsureDefaultPreviewAnimation(created);
+            }
             return true;
         }
 
         public bool TrySetPreviewAsset(SpineAssetDef assetDef)
+        {
+            return TrySetPreviewAsset(assetDef, false);
+        }
+
+        public bool TrySetPreviewAsset(SpineAssetDef assetDef, bool preservePlayback)
         {
             if (assetDef == null) return false;
 
@@ -363,12 +380,55 @@ namespace SpriteEvo.UI
                 return false;
             }
 
+            bool migratedTracks = false;
+            if (preservePlayback && previewAnimator != null && !previewAnimator.IsDisposed)
+            {
+                migratedTracks = MigratePreviewPlayback(previewAnimator, created);
+            }
+
             Clear();
             SourceMode = SkelInspectorSourceMode.Defs;
             StandaloneAssetDef = assetDef;
             previewAnimator = created;
-            EnsureDefaultPreviewAnimation(created);
+            if (!migratedTracks)
+            {
+                EnsureDefaultPreviewAnimation(created);
+            }
             return true;
+        }
+
+        bool MigratePreviewPlayback(SkeletonAnimatorBase source, SkeletonAnimatorBase destination)
+        {
+            if (source == null || source.IsDisposed || destination == null || destination.IsDisposed) return false;
+
+            destination.NotifyFacingChanged(source.CurrentFacing);
+            if (!string.IsNullOrEmpty(source.CurrentSkin))
+            {
+                destination.SetSkin(source.CurrentSkin);
+            }
+            destination.SetTimeScale(source.TimeScale);
+            destination.SetColor(source.Color);
+            destination.SetFlipX(source.FlipX);
+
+            tempTrackIndices.Clear();
+            source.GetActiveTrackIndices(tempTrackIndices);
+            List<TrackEntry> entries = [];
+            bool restoredAny = false;
+            for (int index = 0; index < tempTrackIndices.Count; index++)
+            {
+                int track = tempTrackIndices[index];
+                entries.Clear();
+                source.ReadTrack(track, entries);
+                if (entries.Count > 0 && destination.RestoreTrack(track, entries, false))
+                {
+                    restoredAny = true;
+                }
+            }
+            if (restoredAny)
+            {
+                destination.Advance(0f);
+            }
+            return restoredAny;
         }
 
         void EnsureDefaultPreviewAnimation(SkeletonAnimatorBase animator)
@@ -398,11 +458,12 @@ namespace SpriteEvo.UI
 
             if (StandaloneAssetDef != null)
             {
-                return TrySetPreviewAsset(StandaloneAssetDef);
+                return TrySetPreviewAsset(StandaloneAssetDef, true);
             }
             if (PreviewDef != null)
             {
-                return TrySetPreviewDef(PreviewDef, PreviewVariantId);
+                PreviewDef.InvalidateCachedModels();
+                return TrySetPreviewDef(PreviewDef, PreviewVariantId, false, true);
             }
             return false;
         }
@@ -499,7 +560,7 @@ namespace SpriteEvo.UI
         {
             if (SourceMode == SkelInspectorSourceMode.Defs)
             {
-                return PreviewDef != null && TrySetPreviewDef(PreviewDef, variantId);
+                return PreviewDef != null && TrySetPreviewDef(PreviewDef, variantId, false, true);
             }
             if (PawnComp != null)
             {
@@ -520,6 +581,15 @@ namespace SpriteEvo.UI
                 return switched;
             }
             return false;
+        }
+
+        public bool TryAssignAutoVariant()
+        {
+            if (SourceMode == SkelInspectorSourceMode.Defs)
+            {
+                return PreviewDef != null && TrySetPreviewDef(PreviewDef, null, true, true);
+            }
+            return TryAssignVariant(null);
         }
 
         public bool TryClearSkeleton()
@@ -582,12 +652,40 @@ namespace SpriteEvo.UI
             if (def == null) return;
 
             def.SyncModelFromMeshRender();
-            Pawn pawn = Pawn;
-            if (pawn != null && !pawn.Destroyed)
+            EvoRuntime.Hosts.RefreshHostsForDef(def, false);
+            if (SourceMode == SkelInspectorSourceMode.Active && PawnComp != null && PawnComp.HostRecord == null)
             {
-                pawn.Drawer?.renderer?.SetAllGraphicsDirty();
-                PortraitsCache.SetDirty(pawn);
+                PawnComp.RefreshForLiveDefEdit(false);
             }
+            else if (SourceMode == SkelInspectorSourceMode.Active && DirectComp != null && DirectComp.HostRecord == null)
+            {
+                DirectComp.RefreshForLiveDefEdit(false);
+            }
+        }
+
+        // 朝向规则、裁切与世界运动归属实例构建参数：先失效模型缓存，再同步刷新所有同 Def 活跃宿主与 Def 预览。
+        public void RefreshAfterStructuralRenderEdit()
+        {
+            SkeletonDefBase def = Def;
+            if (def == null) return;
+
+            def.InvalidateCachedModels();
+            EvoRuntime.Hosts.RefreshHostsForDef(def, true);
+            if (SourceMode == SkelInspectorSourceMode.Defs)
+            {
+                TryReloadDefPreview();
+                return;
+            }
+
+            if (PawnComp != null && PawnComp.HostRecord == null)
+            {
+                PawnComp.RefreshForLiveDefEdit(false);
+            }
+            else if (DirectComp != null && DirectComp.HostRecord == null)
+            {
+                DirectComp.RefreshForLiveDefEdit(false);
+            }
+            SyncHandleReference();
         }
 
         public string BuildMeshRenderXml()

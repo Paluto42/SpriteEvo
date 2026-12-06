@@ -229,24 +229,9 @@ namespace SpriteEvo
         }
     }
 
-    // 仅在 PawnRenderTree 生效的节点挂接与原版节点跳过参数。
-    public class PawnRenderProperties
+    // 直接继承原版 PawnRenderNodeProperties，保留 <pawnRender> XML 写法并自动开放 visibleFacing / subworkerClasses 等原生字段。
+    public class PawnRenderProperties : PawnRenderNodeProperties
     {
-        public Type nodeClass = typeof(PawnRenderNode_Skeleton);
-        public Type workerClass = typeof(PawnRenderNodeWorker_Skeleton);
-
-        public PawnRenderNodeTagDef parentTagDef;
-
-        public RenderSkipFlagDef skipFlag;
-
-        public RotDrawMode rotDrawMode = RotDrawMode.Fresh | RotDrawMode.Rotting | RotDrawMode.Dessicated;
-
-        public bool useRottenColor;
-
-        public DrawData drawData;
-
-        public float baseLayer;
-
         public RenderNodeSkipFlags skipNodes;
 
         public Vector3 portraitOffset = Vector3.zero;
@@ -272,6 +257,14 @@ namespace SpriteEvo
 
         // 设为 true 时在盖被床（bed_showSleeperBody 为 false）隐藏整身骨骼并放行原版露出头部。
         public bool hideInCoveredBed;
+
+        public PawnRenderProperties()
+        {
+            nodeClass = typeof(PawnRenderNode_Skeleton);
+            workerClass = typeof(PawnRenderNodeWorker_Skeleton);
+            useGraphic = false;
+            pawnType = RenderNodePawnType.Any;
+        }
     }
 
     public class SpineSkeletonDef : SkeletonDefBase

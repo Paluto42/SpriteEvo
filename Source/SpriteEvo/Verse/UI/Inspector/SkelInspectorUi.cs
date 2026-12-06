@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEngine;
 using Verse;
 
@@ -5,6 +7,31 @@ namespace SpriteEvo.UI
 {
     internal static class SkelInspectorUi
     {
+        readonly struct TruncationKey : IEquatable<TruncationKey>
+        {
+            public readonly string Text;
+            public readonly int WidthBucket;
+            public readonly GameFont Font;
+
+            public TruncationKey(string text, int widthBucket, GameFont font)
+            {
+                Text = text;
+                WidthBucket = widthBucket;
+                Font = font;
+            }
+
+            public bool Equals(TruncationKey other) =>
+                WidthBucket == other.WidthBucket &&
+                Font == other.Font &&
+                string.Equals(Text, other.Text, StringComparison.Ordinal);
+
+            public override bool Equals(object obj) => obj is TruncationKey other && Equals(other);
+
+            public override int GetHashCode() => HashCode.Combine(Text, WidthBucket, Font);
+        }
+
+        const int MaxTruncationCacheEntries = 512;
+        static readonly Dictionary<TruncationKey, string> truncationCache = new(128);
         public static readonly Color PanelBg = new(0.165f, 0.169f, 0.173f, 1f);
         public static readonly Color PanelBorder = new(1f, 1f, 1f, 0.16f);
         public static readonly Color CardBg = new(1f, 1f, 1f, 0.045f);
@@ -326,29 +353,56 @@ namespace SpriteEvo.UI
         {
             if (string.IsNullOrEmpty(text) || maxWidth <= 8f) return string.Empty;
 
-            if (Text.CalcSize(text).x <= maxWidth) return text;
+            int widthBucket = Mathf.FloorToInt(maxWidth);
+            TruncationKey cacheKey = new(text, widthBucket, Text.Font);
+            if (truncationCache.TryGetValue(cacheKey, out string cached)) return cached;
 
-            const string ellipsis = "…";
-            float ellipsisWidth = Text.CalcSize(ellipsis).x;
-            float targetWidth = maxWidth - ellipsisWidth;
-            if (targetWidth <= 2f) return ellipsis;
-
-            int low = 0;
-            int high = text.Length;
-            while (low < high)
+            string result;
+            if (Text.CalcSize(text).x <= maxWidth)
             {
-                int mid = (low + high + 1) / 2;
-                if (Text.CalcSize(text.Substring(0, mid)).x <= targetWidth)
+                result = text;
+            }
+            else
+            {
+                const string ellipsis = "…";
+                float ellipsisWidth = Text.CalcSize(ellipsis).x;
+                float targetWidth = maxWidth - ellipsisWidth;
+                if (targetWidth <= 2f)
                 {
-                    low = mid;
+                    result = ellipsis;
                 }
                 else
                 {
-                    high = mid - 1;
+                    int low = 0;
+                    int high = text.Length;
+                    while (low < high)
+                    {
+                        int mid = (low + high + 1) / 2;
+                        if (Text.CalcSize(text.Substring(0, mid)).x <= targetWidth)
+                        {
+                            low = mid;
+                        }
+                        else
+                        {
+                            high = mid - 1;
+                        }
+                    }
+
+                    result = low > 0 ? text.Substring(0, low) + ellipsis : ellipsis;
                 }
             }
 
-            return low > 0 ? text.Substring(0, low) + ellipsis : ellipsis;
+            if (truncationCache.Count >= MaxTruncationCacheEntries)
+            {
+                truncationCache.Clear();
+            }
+            truncationCache[cacheKey] = result;
+            return result;
+        }
+
+        public static void ClearTextCache()
+        {
+            truncationCache.Clear();
         }
     }
 }

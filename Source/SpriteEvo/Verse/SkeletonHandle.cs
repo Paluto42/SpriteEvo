@@ -8,7 +8,7 @@ using Verse;
 
 namespace SpriteEvo
 {
-    [PublicApi("0.1.0", ApiStability.Experimental)]
+    [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
     public class SkeletonHandle : ISkeletonController, IAnimationWaitTarget, ISkeletonRenderEffectController, ISkeletonPhysicsController
     {
         ISkeletonController target;
@@ -39,6 +39,13 @@ namespace SpriteEvo
         public bool IsActive => active;
 
         bool IAnimationWaitTarget.CanWaitForAnimation => CanControlMainThread;
+
+        string IAnimationWaitTarget.NormalizeAnimationName(string animationName)
+        {
+            return CanControlMainThread && target is IAnimationWaitTarget waitTarget
+                ? waitTarget.NormalizeAnimationName(animationName)
+                : animationName;
+        }
 
         internal ISkeletonController RawTarget => active ? target : null;
 

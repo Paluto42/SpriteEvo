@@ -77,6 +77,11 @@ namespace SpriteEvo.Runtime
 
         public SkeletonInstanceOptions WithInitialAnimation(bool applyInitialAnimation)
         {
+            return WithOptions(applyInitialAnimation, StrictValidation);
+        }
+
+        internal SkeletonInstanceOptions WithOptions(bool applyInitialAnimation, bool strictValidation)
+        {
             return new SkeletonInstanceOptions(
                 Skin,
                 applyInitialAnimation ? InitialAnimation : null,
@@ -88,7 +93,7 @@ namespace SpriteEvo.Runtime
                 PhysicsRotationFactor,
                 FacingRule,
                 SlotTints,
-                StrictValidation,
+                strictValidation,
                 DebugLabel);
         }
     }

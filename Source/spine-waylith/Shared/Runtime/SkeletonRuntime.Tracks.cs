@@ -14,7 +14,23 @@ namespace Spine38.Waylith.Runtime;
 
 internal partial class SkeletonRuntime
 {
+    readonly struct PendingTrackRestore
+    {
+        public readonly int Track;
+        public readonly List<SavedTrackEntry> Entries;
+        public readonly bool ResetPhysics;
+
+        public PendingTrackRestore(int track, List<SavedTrackEntry> entries, bool resetPhysics)
+        {
+            Track = track;
+            Entries = entries;
+            ResetPhysics = resetPhysics;
+        }
+    }
+
     bool restoringTrack;
+    int nativeEventDispatchDepth;
+    List<PendingTrackRestore> pendingTrackRestores;
     Action<int, string> completedHandlers;
     Action<int, string> eventHandlers;
     Action<SkeletonEventData> eventDataHandlers;
@@ -34,6 +50,21 @@ internal partial class SkeletonRuntime
                 trackIndices.Add(index);
             }
         }
+    }
+
+    public bool CanFastSyncTrackTimes()
+    {
+        if (disposed || (pendingTrackRestores != null && pendingTrackRestores.Count > 0)) return false;
+
+        int count = state.Tracks.Count;
+        for (int index = 0; index < count; index++)
+        {
+            SpineTrackEntry entry = state.Tracks.Items[index];
+            if (entry == null) continue;
+            if (entry.MixingFrom != null || entry.Next != null) return false;
+            if (AnimationName(entry) == null) return false;
+        }
+        return true;
     }
 
     public event Action<int, string> AnimationCompleted
@@ -127,6 +158,7 @@ internal partial class SkeletonRuntime
     public bool ClearTrack(int track)
     {
         if (disposed || track < 0) return false;
+        CancelPendingRestore(track);
         state.ClearTrack(track);
         posePending = true;
         return true;
@@ -173,6 +205,7 @@ internal partial class SkeletonRuntime
         Animation animation = skeleton.Data.FindAnimation(name);
         if (animation == null) return false;
 
+        CancelPendingRestore(track);
         SpineTrackEntry entry = state.SetAnimation(track, animation, loop);
         if (mixDuration.HasValue)
         {
@@ -217,16 +250,22 @@ internal partial class SkeletonRuntime
         if (mixDuration.HasValue)
         {
             entry.MixDuration = mixDuration.Value;
-            if (delay <= 0f && previous != null)
+            if (delay <= 0f)
             {
-                float duration = previous.AnimationEnd - previous.AnimationStart;
-                if (duration != 0f)
+                if (previous != null)
                 {
-                    float baseDelay = previous.Loop
-                        ? delay + (duration * (1 + (int)(previous.TrackTime / duration)))
-                        : delay + Math.Max(duration, previous.TrackTime);
-                    // 对齐 Spine 3.8 原生 AddAnimation：不clamp到 0，保留Neg值供 Update 计算起始进度。
-                    entry.Delay = baseDelay - mixDuration.Value;
+                    float duration = previous.AnimationEnd - previous.AnimationStart;
+                    float trackComplete = duration != 0f
+                        ? (previous.Loop
+                            ? duration * (1 + (int)(previous.TrackTime / duration))
+                            : Math.Max(duration, previous.TrackTime))
+                        : previous.TrackTime;
+                    // 与 Spine 4.2 SetMixDuration 保持一致：将非正延迟钳制到 >= 0，避免 3.8 多带一段起播进度。
+                    entry.Delay = Math.Max(0f, delay + trackComplete - mixDuration.Value);
+                }
+                else
+                {
+                    entry.Delay = 0f;
                 }
             }
         }
@@ -241,6 +280,7 @@ internal partial class SkeletonRuntime
         {
             return false;
         }
+        CancelPendingRestore(track);
         state.SetEmptyAnimation(track, mixDuration);
         posePending = true;
         return true;
@@ -285,20 +325,50 @@ internal partial class SkeletonRuntime
     public bool RestoreTrack(int track, List<SavedTrackEntry> entries, bool resetPhysics)
     {
         if (disposed || track < 0 || entries == null || !HasRestorableTrack(entries)) return false;
+
+        // 在原生事件排空期间延迟同实例轨道恢复，避免在 Spine Drain 运行时往同一队列追排 Complete 引发死循环。
+        if (applyPoseDepth > 0 || nativeEventDispatchDepth > 0)
+        {
+            List<SavedTrackEntry> snapshot = new(entries.Count);
+            for (int index = 0; index < entries.Count; index++)
+            {
+                if (entries[index] != null)
+                {
+                    snapshot.Add(entries[index].Clone());
+                }
+            }
+            QueuePendingRestore(track, snapshot, resetPhysics);
+            return true;
+        }
+
+        CancelPendingRestore(track);
+        return ExecuteRestoreTrackImmediate(track, entries, resetPhysics);
+    }
+
+    bool ExecuteRestoreTrackImmediate(int track, List<SavedTrackEntry> entries, bool resetPhysics)
+    {
+        if (disposed || track < 0 || entries == null || !HasRestorableTrack(entries)) return false;
+
         restoringTrack = true;
         try
         {
             state.ClearTrack(track);
+            bool anyQueuedStopped = false;
             for (int i = 0; i < entries.Count; i++)
             {
                 SavedTrackEntry saved = entries[i];
                 if (!IsValidEntry(saved)) continue;
-                // 仅在存在真实动画定义或显式空动画时恢复；缺失的混合/排队条目按项跳过，避免单条改名连坐整轨。
+                if (saved.part == TrackPart.Queued && anyQueuedStopped) break;
+
                 Animation animation = null;
                 if (saved.animation != null)
                 {
                     animation = skeleton.Data.FindAnimation(saved.animation);
-                    if (animation == null) continue;
+                    if (animation == null)
+                    {
+                        if (saved.part == TrackPart.Queued) anyQueuedStopped = true;
+                        continue;
+                    }
                 }
 
                 SpineTrackEntry entry;
@@ -321,16 +391,18 @@ internal partial class SkeletonRuntime
                 entry.MixTime = saved.mixTime;
                 entry.TimeScale = saved.timeScale;
                 entry.Alpha = saved.alpha;
-                if (saved.part != TrackPart.Queued)
+                if (saved.part == TrackPart.MixingFrom)
                 {
                     entry.AnimationLast = entry.AnimationTime;
                     // 已播过的淡出条目必须先应用一次；否则原生 SetAnimation 会把它当作未播放条目直接丢弃。
                     state.Apply(skeleton);
                 }
+                else if (saved.part == TrackPart.Current)
+                {
+                    // 仅对已播过正时长的条目同步事件游标；trackTime == 0 的未首次采样条目保留 -1，避免丢掉时间 0 事件。
+                    entry.AnimationLast = saved.trackTime > 0f ? entry.AnimationTime : -1f;
+                }
             }
-            // 同步内部 animationLast 与轨道时钟，并在 Spine 4.2 恢复轨道时重置物理约束速度以避免首帧突跳。
-            state.Update(0f);
-            state.Apply(skeleton);
 #if SPINE42
             if (resetPhysics) pendingPhysicsReset = true;
 #endif
@@ -340,6 +412,69 @@ internal partial class SkeletonRuntime
         finally
         {
             restoringTrack = false;
+        }
+    }
+
+    void QueuePendingRestore(int track, List<SavedTrackEntry> snapshot, bool resetPhysics)
+    {
+        pendingTrackRestores ??= [];
+        for (int index = 0; index < pendingTrackRestores.Count; index++)
+        {
+            if (pendingTrackRestores[index].Track == track)
+            {
+                pendingTrackRestores[index] = new PendingTrackRestore(track, snapshot, resetPhysics || pendingTrackRestores[index].ResetPhysics);
+                return;
+            }
+        }
+        pendingTrackRestores.Add(new PendingTrackRestore(track, snapshot, resetPhysics));
+    }
+
+    void CancelPendingRestore(int track)
+    {
+        if (pendingTrackRestores == null || pendingTrackRestores.Count == 0) return;
+
+        for (int index = pendingTrackRestores.Count - 1; index >= 0; index--)
+        {
+            if (pendingTrackRestores[index].Track == track)
+            {
+                pendingTrackRestores.RemoveAt(index);
+            }
+        }
+    }
+
+    bool FlushPendingTrackRestores()
+    {
+        if (pendingTrackRestores == null || pendingTrackRestores.Count == 0) return false;
+
+        List<PendingTrackRestore> batch = pendingTrackRestores;
+        pendingTrackRestores = null;
+        bool anyRestored = false;
+        for (int index = 0; index < batch.Count; index++)
+        {
+            if (disposed) break;
+
+            PendingTrackRestore item = batch[index];
+            if (ExecuteRestoreTrackImmediate(item.Track, item.Entries, item.ResetPhysics))
+            {
+                anyRestored = true;
+            }
+        }
+        return anyRestored;
+    }
+
+    // 仅同步已采样轨道的事件游标以防重复触发旧事件，不再调用 state.Update(0f) 误推进暂停态排队动画。
+    void SyncAppliedTrackCursors()
+    {
+        ExposedList<SpineTrackEntry> tracks = state.Tracks;
+        for (int index = 0; index < tracks.Count; index++)
+        {
+            for (SpineTrackEntry entry = tracks.Items[index]; entry != null; entry = entry.MixingFrom)
+            {
+                if (entry.AnimationLast >= 0f)
+                {
+                    entry.AnimationLast = entry.AnimationTime;
+                }
+            }
         }
     }
 
@@ -414,17 +549,41 @@ internal partial class SkeletonRuntime
     {
         if (restoringTrack || disposed) return;
 
-        SafeEventDispatch.Invoke(completedHandlers, nameof(SkeletonRuntime), entry.TrackIndex, AnimationName(entry));
+        int trackIndex = entry.TrackIndex;
+        string animationName = AnimationName(entry);
+        nativeEventDispatchDepth++;
+        try
+        {
+            SafeEventDispatch.Invoke(completedHandlers, nameof(SkeletonRuntime), trackIndex, animationName, this, static self => !self.disposed);
+        }
+        finally
+        {
+            nativeEventDispatchDepth--;
+        }
     }
 
     void Notify_AnimationEvent(SpineTrackEntry entry, Event animationEvent)
     {
         if (restoringTrack || disposed) return;
 
+        // 在进入首个用户回调前先完整快照事件载荷与带载荷订阅者，避免名字事件回调中切换活动面导致同帧带载荷事件漏发。
         int trackIndex = entry.TrackIndex;
         string eventName = animationEvent.Data.Name;
-        SafeEventDispatch.Invoke(eventHandlers, nameof(SkeletonRuntime), trackIndex, eventName);
         SkeletonEventData data = new(trackIndex, eventName, animationEvent.Int, animationEvent.Float, animationEvent.String);
-        SafeEventDispatch.Invoke(eventDataHandlers, nameof(SkeletonRuntime), in data);
+        Action<int, string> nameHandlers = eventHandlers;
+        Action<SkeletonEventData> dataHandlers = eventDataHandlers;
+        nativeEventDispatchDepth++;
+        try
+        {
+            SafeEventDispatch.Invoke(nameHandlers, nameof(SkeletonRuntime), trackIndex, eventName, this, static self => !self.disposed);
+            if (!disposed)
+            {
+                SafeEventDispatch.Invoke(dataHandlers, nameof(SkeletonRuntime), in data, this, static self => !self.disposed);
+            }
+        }
+        finally
+        {
+            nativeEventDispatchDepth--;
+        }
     }
 }

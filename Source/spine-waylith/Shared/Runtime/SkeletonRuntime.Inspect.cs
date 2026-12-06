@@ -270,6 +270,7 @@ internal partial class SkeletonRuntime
         if (slot == null) return;
 
         int slotIndex = slot.Data.Index;
+        Attachment currentAttachment = slot.Attachment;
         Skin activeSkin = skeleton.Skin;
         Skin defaultSkin = skeleton.Data.DefaultSkin;
         tmpSkinEntries.Clear();
@@ -278,13 +279,13 @@ internal partial class SkeletonRuntime
             if (activeSkin != null && !ReferenceEquals(activeSkin, defaultSkin))
             {
                 activeSkin.GetAttachments(slotIndex, tmpSkinEntries);
-                AppendAttachmentInfos(tmpSkinEntries, true, results);
+                AppendAttachmentInfos(tmpSkinEntries, true, currentAttachment, results);
                 tmpSkinEntries.Clear();
             }
             if (defaultSkin != null)
             {
                 defaultSkin.GetAttachments(slotIndex, tmpSkinEntries);
-                AppendAttachmentInfos(tmpSkinEntries, false, results);
+                AppendAttachmentInfos(tmpSkinEntries, false, currentAttachment, results);
             }
         }
         finally
@@ -293,7 +294,7 @@ internal partial class SkeletonRuntime
         }
     }
 
-    static void AppendAttachmentInfos(List<Skin.SkinEntry> source, bool fromSkin, List<SkeletonAttachmentInfo> results)
+    static void AppendAttachmentInfos(List<Skin.SkinEntry> source, bool fromSkin, Attachment currentAttachment, List<SkeletonAttachmentInfo> results)
     {
         for (int index = 0; index < source.Count; index++)
         {
@@ -305,7 +306,8 @@ internal partial class SkeletonRuntime
             {
                 Name = entryName,
                 Kind = ClassifyAttachment(entry.Attachment),
-                FromSkin = fromSkin
+                FromSkin = fromSkin,
+                IsActive = currentAttachment != null && ReferenceEquals(entry.Attachment, currentAttachment)
             });
         }
     }

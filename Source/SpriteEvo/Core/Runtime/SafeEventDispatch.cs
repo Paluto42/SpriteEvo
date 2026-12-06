@@ -7,10 +7,23 @@ namespace SpriteEvo.Runtime
     {
         public static void Invoke(Action<int, string> handlers, string source, int track, string name)
         {
+            Invoke<object>(handlers, source, track, name, null, null);
+        }
+
+        public static void Invoke<TState>(
+            Action<int, string> handlers,
+            string source,
+            int track,
+            string name,
+            TState state,
+            Func<TState, bool> shouldContinue)
+        {
             if (handlers == null) return;
 
             foreach (Action<int, string> handler in Delegate.EnumerateInvocationList(handlers))
             {
+                if (shouldContinue != null && !shouldContinue(state)) return;
+
                 try
                 {
                     handler(track, name);
@@ -27,10 +40,22 @@ namespace SpriteEvo.Runtime
 
         public static void Invoke(Action<SkeletonEventData> handlers, string source, in SkeletonEventData eventData)
         {
+            Invoke<object>(handlers, source, in eventData, null, null);
+        }
+
+        public static void Invoke<TState>(
+            Action<SkeletonEventData> handlers,
+            string source,
+            in SkeletonEventData eventData,
+            TState state,
+            Func<TState, bool> shouldContinue)
+        {
             if (handlers == null) return;
 
             foreach (Action<SkeletonEventData> handler in Delegate.EnumerateInvocationList(handlers))
             {
+                if (shouldContinue != null && !shouldContinue(state)) return;
+
                 try
                 {
                     handler(eventData);

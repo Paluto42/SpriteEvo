@@ -101,6 +101,7 @@ namespace SpriteEvo
         {
             if (node is not PawnRenderNode_Skeleton spine) return base.RotationFor(node, parms);
 
+            Quaternion localRotation = base.RotationFor(node, parms);
             float extraAngle = ResolveDrawAngle(spine, parms);
             Quaternion extraRotation = Mathf.Abs(extraAngle) > 0.0001f
                 ? Quaternion.AngleAxis(extraAngle, Vector3.up)
@@ -108,9 +109,9 @@ namespace SpriteEvo
 
             if (ShouldIgnoreBodyRotation(spine, parms))
             {
-                return GetInverseRootRotation(parms) * extraRotation;
+                return GetInverseRootRotation(parms) * localRotation * extraRotation;
             }
-            return base.RotationFor(node, parms) * extraRotation;
+            return localRotation * extraRotation;
         }
 
         public override Vector3 ScaleFor(PawnRenderNode node, PawnDrawParms parms)
@@ -143,10 +144,138 @@ namespace SpriteEvo
 
         public override void PostDraw(PawnRenderNode node, PawnDrawParms parms, Mesh mesh, Matrix4x4 matrix)
         {
-            if (parms.DrawNow && node is PawnRenderNode_Skeleton spine)
+            if (node is not PawnRenderNode_Skeleton spine) return;
+
+            // 兼容外部覆写了旧版 PrepareRequests 的子类（已将多段展开到请求表，mesh != null）。
+            if (mesh != null)
             {
-                PawnDrawCommitScope.PopMaterialColor(parms.pawn, spine);
+                if (parms.DrawNow)
+                {
+                    PawnDrawCommitScope.PopMaterialColor(parms.pawn, spine);
+                }
+                return;
             }
+
+            if (spine.UsesLegacyPrepareRequests) return;
+
+            DrawSkeletonSegments(spine, parms, matrix);
+        }
+
+        void DrawSkeletonSegments(PawnRenderNode_Skeleton spine, PawnDrawParms parms, Matrix4x4 matrix)
+        {
+            DeepProfiler.Start("SpriteEvo.PawnRenderTree.Prepare");
+            int savedColorStack = PawnDrawCommitScope.Begin(parms.pawn);
+            try
+            {
+                CompSkeletonPawn comp = spine.Comp;
+                Rot4 drawFacing = spine.ResolvedFacing;
+                // 先记录本帧原版矩阵再准备网格，确保姿势回调（如瞄准解算）反查世界矩阵时命中最新值。
+                if (!parms.Portrait && !parms.Cache && comp != null && !comp.IsDestroyed)
+                {
+                    CompSkeletonPawn.ResolveEffectiveDrawFacing(parms.pawn, parms.facing, false, out Rot4 effectiveFacing, out bool flipHead);
+                    comp.RecordMapMatrix(matrix, parms.pawn.DrawPos, effectiveFacing, drawFacing, flipHead, parms.posture);
+                }
+
+                SkeletonRenderEffect effect = !parms.Portrait && !parms.DrawNow && comp != null
+                    ? comp.MapEffect
+                    : SkeletonRenderEffect.None;
+                SkeletonAnimatorBase animator = spine.Animator;
+                SkeletonFacing targetFacing = SkeletonHostUtil.ToSkeletonFacing(drawFacing);
+                bool suppressPoseModifier = parms.Portrait || parms.Cache;
+                SkeletonMapMeshes meshes = animator?.PrepareMeshes(targetFacing, 0f, effect, suppressPoseModifier);
+
+                bool validModel = meshes != null && ReferenceEquals(spine.Animator, animator) && !animator.IsDisposed && meshes.Count > 0;
+                if (!validModel)
+                {
+                    spine.ClearPreparedDrawState();
+                    return;
+                }
+
+                int actual = meshes.Count;
+                int expectedRevision = meshes.UploadRevision;
+                bool includeOutline = !parms.Portrait && !parms.Cache && meshes.OutlineCount > 0;
+                bool includeDepthMask = !parms.Portrait && !parms.Cache && meshes.DepthMaskCount > 0;
+                spine.SetPreparedDrawState(animator, meshes, effect);
+
+                if (includeOutline)
+                {
+                    for (int index = 0; index < actual; index++)
+                    {
+                        Material outlineMat = meshes.GetOutlineMaterial(index);
+                        if (outlineMat == null) continue;
+                        if (!IsPreparedStateStillValid(spine, animator, meshes, expectedRevision)) return;
+
+                        SubmitSegment(spine, meshes.GetOutlineMesh(index), outlineMat, parms, matrix);
+                    }
+                }
+
+                for (int index = 0; index < actual; index++)
+                {
+                    if (!IsPreparedStateStillValid(spine, animator, meshes, expectedRevision)) return;
+
+                    SubmitSegment(spine, meshes.GetMesh(index), meshes.GetMaterial(index), parms, matrix);
+                }
+
+                if (includeDepthMask)
+                {
+                    for (int index = 0; index < actual; index++)
+                    {
+                        Material depthMask = meshes.GetDepthMaskMaterial(index);
+                        if (depthMask == null) continue;
+                        if (!IsPreparedStateStillValid(spine, animator, meshes, expectedRevision)) return;
+
+                        SubmitSegment(spine, meshes.GetMesh(index), depthMask, parms, matrix);
+                    }
+                }
+            }
+            finally
+            {
+                PawnDrawCommitScope.End(parms.pawn, savedColorStack);
+                DeepProfiler.End();
+            }
+        }
+
+        void SubmitSegment(PawnRenderNode_Skeleton spine, Mesh segMesh, Material segMat, PawnDrawParms parms, Matrix4x4 matrix)
+        {
+            if (segMesh == null || segMat == null) return;
+
+            PreDraw(spine, segMat, parms);
+            if (parms.DrawNow)
+            {
+                try
+                {
+                    GenDraw.DrawMeshNowOrLater(segMesh, matrix, segMat, true, null);
+                }
+                finally
+                {
+                    PawnDrawCommitScope.PopMaterialColor(parms.pawn, spine);
+                }
+                return;
+            }
+
+            MaterialPropertyBlock block = GetMaterialPropertyBlock(spine, segMat, parms);
+            List<PawnRenderSubWorker> subWorkers = spine.Props?.SubWorkers;
+            if (subWorkers != null)
+            {
+                for (int index = 0; index < subWorkers.Count; index++)
+                {
+                    subWorkers[index].EditMaterialPropertyBlock(spine, segMat, parms, ref block);
+                }
+            }
+            GenDraw.DrawMeshNowOrLater(segMesh, matrix, segMat, false, block);
+            block.Clear();
+        }
+
+        static bool IsPreparedStateStillValid(
+            PawnRenderNode_Skeleton spine,
+            SkeletonAnimatorBase animator,
+            SkeletonMapMeshes meshes,
+            int expectedRevision)
+        {
+            return ReferenceEquals(spine.Animator, animator) &&
+                !animator.IsDisposed &&
+                meshes.UploadRevision == expectedRevision &&
+                meshes.MatchesCurrentGeometry();
         }
 
         // 解析角色卧床时是否绘制骨骼；返回 false 时由 SpriteEvo 自动放行原版节点（如盖被床露出原版头）。
@@ -243,8 +372,12 @@ namespace SpriteEvo
                 {
                     // 卧床且指定了固定床位朝向时，直接按解析后的朝向计算翻转，避免沿用入床前的行走朝向记忆。
                     bool hasFixedBedFacing = bedOverride?.facing is { IsValid: true } || properties.bedFacing is { IsValid: true };
-                    flipX = node.Comp.GetEffectiveFlipX(drawFacing, !hasFixedBedFacing);
+                    flipX = node.Comp.GetEffectiveFlipX(properties.flipMode, drawFacing, !hasFixedBedFacing);
                 }
+            }
+            else if (properties != null)
+            {
+                flipX = node.Comp.GetEffectiveFlipX(properties.flipMode, drawFacing, !parms.Portrait);
             }
             else
             {
@@ -255,6 +388,11 @@ namespace SpriteEvo
                 flipX = !flipX;
             }
             return flipX;
+        }
+
+        internal bool ResolveFlipXForAnchor(PawnRenderNode_Skeleton node, PawnDrawParms parms, Rot4 drawFacing)
+        {
+            return ResolveFlipX(node, parms, drawFacing);
         }
 
         static BedDrawTransform ResolveBedDraw(PawnRenderNodeProperties_Skeleton properties, PawnDrawParms parms)

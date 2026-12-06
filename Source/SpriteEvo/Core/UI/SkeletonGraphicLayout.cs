@@ -165,11 +165,18 @@ namespace SpriteEvo.UI
             out Vector2 origin,
             out Vector2 scale)
         {
+            float absScaleX = Math.Abs(uiOptions.Scale.x);
+            float absScaleY = Math.Abs(uiOptions.Scale.y);
             if (!hasAutoBounds && TryMeasureSkeletonBounds(instance, out Vector2 min, out Vector2 max))
             {
-                autoBoundsMin = min;
-                autoBoundsMax = max;
-                hasAutoBounds = true;
+                float measuredWidth = (max.x - min.x) * absScaleX;
+                float measuredHeight = (max.y - min.y) * absScaleY;
+                if (measuredWidth > 0.0001f && measuredHeight > 0.0001f)
+                {
+                    autoBoundsMin = min;
+                    autoBoundsMax = max;
+                    hasAutoBounds = true;
+                }
             }
 
             if (!hasAutoBounds)
@@ -179,12 +186,11 @@ namespace SpriteEvo.UI
                 return false;
             }
 
-            float absScaleX = Math.Abs(uiOptions.Scale.x);
-            float absScaleY = Math.Abs(uiOptions.Scale.y);
             float boundsWidth = (autoBoundsMax.x - autoBoundsMin.x) * absScaleX;
             float boundsHeight = (autoBoundsMax.y - autoBoundsMin.y) * absScaleY;
             if (boundsWidth <= 0.0001f || boundsHeight <= 0.0001f)
             {
+                hasAutoBounds = false;
                 origin = localFrame.center;
                 scale = Vector2.one;
                 return false;
@@ -278,6 +284,13 @@ namespace SpriteEvo.UI
                 {
                     ComputeTrimmedAxisBounds(xs, count, minX, maxX, out minX, out maxX);
                     ComputeTrimmedAxisBounds(ys, count, minY, maxY, out minY, out maxY);
+                }
+
+                if (maxX - minX <= 0.0001f || maxY - minY <= 0.0001f)
+                {
+                    min = Vector2.zero;
+                    max = Vector2.zero;
+                    return false;
                 }
 
                 min = new Vector2(minX, minY);

@@ -86,21 +86,48 @@ namespace SpriteEvo
             activeExternalAttachments?.Clear();
         }
 
-        void ApplySavedExternalAttachmentsForVariant(SkeletonAnimatorBase animator, VariantAppearance prepared)
+        internal bool IsSavedExternalAttachmentLive(SkeletonAnimatorBase animator, string slotName)
+        {
+            if (string.IsNullOrEmpty(slotName)) return false;
+
+            SkeletonAppearanceState live = animator != null && !animator.IsDisposed ? animator.LiveAppearance : null;
+            return live == null || live.HasExternalAttachmentOverride(slotName);
+        }
+
+        internal void PruneStaleSavedExternalAttachments(SkeletonAnimatorBase animator)
         {
             if (activeExternalAttachments == null || activeExternalAttachments.Count == 0) return;
 
             for (int index = activeExternalAttachments.Count - 1; index >= 0; index--)
             {
                 SavedExternalAttachment entry = activeExternalAttachments[index];
+                if (entry == null || !IsSavedExternalAttachmentLive(animator, entry.slot))
+                {
+                    activeExternalAttachments.RemoveAt(index);
+                }
+            }
+        }
+
+        void ApplySavedExternalAttachmentsForVariant(SkeletonAnimatorBase previousAnimator, SkeletonAnimatorBase nextAnimator, VariantAppearance prepared)
+        {
+            if (activeExternalAttachments == null || activeExternalAttachments.Count == 0) return;
+
+            for (int index = activeExternalAttachments.Count - 1; index >= 0; index--)
+            {
+                SavedExternalAttachment entry = activeExternalAttachments[index];
+                if (entry == null || !IsSavedExternalAttachmentLive(previousAnimator, entry.slot))
+                {
+                    (prepared.rejectedExternal ??= []).Add(entry);
+                    continue;
+                }
+
                 bool applied = false;
-                if (entry != null &&
-                    entry.asset != null)
+                if (entry.asset != null)
                 {
                     if (!EvoRuntime.Assets.TryAcquire(entry.asset.ToSource(), out SkeletonAssetLease tempLease)) continue;
                     using (tempLease)
                     {
-                        applied = animator.SetExternalAttachment(entry.slot, tempLease.Asset, entry.sourceSkin, entry.sourceSlot, entry.sourceAttachment);
+                        applied = nextAnimator.SetExternalAttachment(entry.slot, tempLease.Asset, entry.sourceSkin, entry.sourceSlot, entry.sourceAttachment);
                     }
                 }
                 if (!applied)

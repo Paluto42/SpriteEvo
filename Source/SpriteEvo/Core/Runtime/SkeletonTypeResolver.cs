@@ -13,6 +13,12 @@ namespace SpriteEvo.Runtime
                 return true;
             }
 
+            if (candidate.ContainsGenericParameters)
+            {
+                reason = "cannot be an open generic type.";
+                return false;
+            }
+
             if (candidate.IsAbstract || !typeof(TBase).IsAssignableFrom(candidate))
             {
                 reason = $"must be a non-abstract subclass of {typeof(TBase).Name}.";

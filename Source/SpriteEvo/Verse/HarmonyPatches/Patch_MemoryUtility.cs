@@ -1,5 +1,7 @@
 using HarmonyLib;
+using SpriteEvo.Behaviors;
 using SpriteEvo.Threading;
+using Verse;
 using Verse.Profile;
 
 namespace SpriteEvo.HarmonyPatches
@@ -11,6 +13,10 @@ namespace SpriteEvo.HarmonyPatches
         static void Postfix_ClearAllMapsAndWorld()
         {
             EvoTaskVerseRuntime.ResetGameTick();
+            if (UnityData.IsInMainThread)
+            {
+                BehaviorRunner.ClearActiveGameTickRunners();
+            }
         }
     }
 }

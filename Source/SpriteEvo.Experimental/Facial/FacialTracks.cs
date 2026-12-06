@@ -3,7 +3,7 @@ using SpriteEvo.Api;
 namespace SpriteEvo.Experimental
 {
     // 默认动作与面部表情分层轨号。
-    [PublicApi("0.1.0", ApiStability.Experimental)]
+    [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
     public static class FacialTracks
     {
         public const int Body = 0;

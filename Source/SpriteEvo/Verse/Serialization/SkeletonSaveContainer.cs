@@ -242,10 +242,6 @@ namespace SpriteEvo.Serialization
             for (int index = 0; index < comps.Count; index++)
             {
                 if (comps[index] is not CompSkeletonBase channel) continue;
-
-                SkeletonFollowState follow = channel.FollowState;
-                if (follow != null && follow.target != null && follow.target.Destroyed) follow.Clear();
-
                 if (!channel.IsPrimaryOwnerForChannel()) continue;
                 if (!channel.HasActivePersistence()) continue;
                 SkeletonSaveContext context = new(channel);

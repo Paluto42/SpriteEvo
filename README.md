@@ -24,9 +24,9 @@ SpriteEvo (动画革命) 是面向 RimWorld 玩家与模组作者的 Spine 2D �
 - 同时内置 Spine 3.8 与 4.2 两套运行时，有统一的 C# 接口、XML Def 与存档格式，可混用两个版本的资产（仅支持 `3.8.x` 与 `4.2.x` 导出格式，暂不支持 `4.0` / `4.1`）。
 - 支持四类挂靠对象：角色（CompSkeletonPawn）、非角色地图对象直接绘制（CompSkeletonDirect）、地图特效（Mote_Skeleton / SubEffecter_Skeleton）和 UI 视图（SkeletonGraphic，可直接画在 RimWorld IMGUI 里，也可通过 `SubmitGeometry<T>` 输出网格给外部 UI 框架）。
 - 目前已支持三种多朝向方案（槽位/骨骼过滤、基于方向前缀约定的动画切换、以朝向区分的多个独立模型）与单 Def 多模型变体（variants）。
-- 同时支持多层皮肤叠加、穿装备联动换肤、槽位染色、跨资产借用附件、局部替换并隐藏对应原版渲染节点，以及可选的状态存档恢复（默认关闭，交由动画状态机重建）。
-- 内置同步游戏暂停与倍速的主线程异步任务 `EvoTask` 用于取代协程、以及可自由注入、挂载的 `SkeletonBehavior` 脚本进行动画生命周期管理。
-- 自带游戏内骨骼检视器，可跟随选中实体或浏览全部 模型Def，实时试播轨道动画、查看骨骼与槽位层级、切换皮肤附件，并查看各阶段的渲染耗时。
+- 同时支持多层皮肤叠加、穿装备联动换肤、槽位染色、跨资产借用附件、局部替换并隐藏对应原版渲染节点（`PawnRenderProperties` 直接继承原版 `PawnRenderNodeProperties`，`<pawnRender>` 原生支持 `visibleFacing`、`subworkerClasses` 等节点字段），以及可选的状态存档恢复（默认关闭，交由动画状态机重建）。
+- 内置主线程异步任务 `EvoTask`（游戏时间线严格按 1:1 逻辑 Tick 同步暂停与倍速，另提供现实时间线）用于取代协程，以及可自由挂载与全局注入的 `SkeletonBehavior` 脚本（`OnTick` / `ctx.NextTick` / `ctx.Delay` 跟随宿主视觉步进；需要严格 1:1 逐游戏 Tick 时按需覆写 `OnGameTick`，未覆写零额外开销）。
+- 自带游戏内骨骼检视器，可跟随选中实体或浏览全部模型 Def，实时试播轨道动画、查看骨骼与槽位层级、切换皮肤附件、`Live Def Edit` 热调渲染参数（同步刷新同 Def 全部活跃实例并支持导出 XML），并查看各阶段的渲染耗时。
 - 对资产使用与管理做了优化，在后台线程解析骨骼并解码图集，在主线程中按需上传到显存；支持配置闲置缓存上限、切换场景时自动释放相关非托管资源。
 
 ## 说明
@@ -81,6 +81,7 @@ SkeletonUtil.RegisterGlobalBehavior(static ctx =>
 
 > **注意**
 > - `SpineAssetDef.runtimeVersion` 默认为 `Spine42`，Spine 3.8 导出资产须显式填 `Spine38`。
+> - `SpineAssetDef` 按 `LoadFolders` 降序以同目录整套资源（`.skel` / `.json` + `.atlas` + `.png`）原子覆盖，不跨目录逐文件混拼。
 > - 自定义 `SkeletonBehavior` 经 `MemberwiseClone()` 浅拷贝实例化，运行态可变集合字段须在 `OnAttach` 中初始化。
 
 ## 文档

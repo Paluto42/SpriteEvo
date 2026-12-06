@@ -3,7 +3,6 @@
 // 这些字段只由制作端序列化，不由空壳脚本读取。
 #pragma warning disable CS0414
 using UnityEngine;
-using UnityEngine.UI;
 using SpriteEvo.Runtime;
 
 namespace SpriteEvo.Runtime
@@ -31,7 +30,9 @@ namespace SpriteEvo.Experimental.RimUnity
         RimUnityMeshRenderer
     }
 
-    public class EvoSkeletonGraphic : MaskableGraphic
+    // 仅导出桥接自身字段；不要继承 Unity MaskableGraphic，否则导出的 m_Color/m_Maskable 等字段在 RimUnity MeshGraphic 反序列化时会报错。
+    [RequireComponent(typeof(RectTransform))]
+    public class EvoSkeletonGraphic : MonoBehaviour
     {
         [SerializeField] string skeletonDefName = "";
         [SerializeField] string variantId = "";
@@ -41,11 +42,6 @@ namespace SpriteEvo.Experimental.RimUnity
         [SerializeField] Vector2 contentOffset = Vector2.zero;
         [SerializeField] float contentScale = 1f;
         [SerializeField] bool autoAdvance = true;
-
-        protected override void OnPopulateMesh(VertexHelper vertices)
-        {
-            vertices.Clear();
-        }
     }
 
     public class EvoSkeletonBehaviour : MonoBehaviour

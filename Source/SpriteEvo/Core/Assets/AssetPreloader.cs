@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Verse;
 
 namespace SpriteEvo.Assets
 {
@@ -25,6 +26,7 @@ namespace SpriteEvo.Assets
     {
         const int MaxQueued = 32;
         const int MaxUnclaimedPrepared = 16;
+        const long DefaultMaxUnclaimedBytes = 256L * 1024L * 1024L;
 
         static readonly int maxConcurrent = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
 
@@ -49,15 +51,18 @@ namespace SpriteEvo.Assets
         {
             public readonly SkeletonAssetSource Source;
             public readonly AssetPreloadResult Result;
+            public readonly long EstimatedBytes;
 
-            public PreparedEntry(SkeletonAssetSource source, AssetPreloadResult result)
+            public PreparedEntry(SkeletonAssetSource source, AssetPreloadResult result, long estimatedBytes)
             {
                 Source = source;
                 Result = result;
+                EstimatedBytes = estimatedBytes;
             }
         }
 
         readonly SpineRuntimeAdapterRegistry adapterRegistry;
+        readonly long maxUnclaimedBytes;
         readonly Lock gate = new();
 
         readonly LinkedList<SkeletonAssetSource> pendingQueue = new();
@@ -68,10 +73,28 @@ namespace SpriteEvo.Assets
 
         CancellationTokenSource lifetime = new();
         int runningCount;
+        long readyBytes;
 
         public AssetPreloader(SpineRuntimeAdapterRegistry adapterRegistry)
+            : this(adapterRegistry, DefaultMaxUnclaimedBytes)
+        {
+        }
+
+        internal AssetPreloader(SpineRuntimeAdapterRegistry adapterRegistry, long maxUnclaimedBytes)
         {
             this.adapterRegistry = adapterRegistry;
+            this.maxUnclaimedBytes = maxUnclaimedBytes > 0L ? maxUnclaimedBytes : DefaultMaxUnclaimedBytes;
+        }
+
+        internal long ReadyUnclaimedBytes
+        {
+            get
+            {
+                lock (gate)
+                {
+                    return readyBytes;
+                }
+            }
         }
 
         /// <summary>线程安全地读取当前预解码排队、执行中与待认领数量。</summary>
@@ -136,6 +159,7 @@ namespace SpriteEvo.Assets
                 if (readyMap.Remove(spec, out LinkedListNode<PreparedEntry> readyNode))
                 {
                     readyList.Remove(readyNode);
+                    readyBytes -= readyNode.Value.EstimatedBytes;
                     prepared = readyNode.Value.Result.Prepared;
                     if (readyNode.Value.Result.Error != null) inFlightWork = Task.FromResult(readyNode.Value.Result);
                     return true;
@@ -165,6 +189,7 @@ namespace SpriteEvo.Assets
                 if (readyMap.Remove(spec, out LinkedListNode<PreparedEntry> readyNode))
                 {
                     readyList.Remove(readyNode);
+                    readyBytes -= readyNode.Value.EstimatedBytes;
                     toDispose = readyNode.Value.Result.Prepared;
                     removed = true;
                 }
@@ -209,17 +234,23 @@ namespace SpriteEvo.Assets
                 }
                 readyList.Clear();
                 readyMap.Clear();
+                readyBytes = 0;
             }
-
-            DisposePreparedList(toDispose);
 
             try
             {
-                oldLifetime.Cancel();
+                DisposePreparedList(toDispose);
             }
             finally
             {
-                oldLifetime.Dispose();
+                try
+                {
+                    oldLifetime.Cancel();
+                }
+                finally
+                {
+                    oldLifetime.Dispose();
+                }
             }
         }
 
@@ -243,20 +274,19 @@ namespace SpriteEvo.Assets
                 if (!adapterRegistry.TryGet(spec.RuntimeVersion, out ISpineRuntimeAdapter adapter)) continue;
 
                 string skeletonFile = Path.Combine(spec.AssetFolder, spec.SkeletonFile);
-                if (!AssetPathResolver.TryResolve(spec.RootDir, skeletonFile, out string skeletonPath, out _)) continue;
+                if (!AssetPathResolver.TryResolve(spec.RootDir, skeletonFile, out _, out _)) continue;
 
                 CancellationToken token = lifetime.Token;
                 WorkState workState = new();
                 runningCount++;
                 // 不在持锁期间调用第三方 CreatePrepareWork，且不向 Task.Run 传入 token 以免与 Clear 竞态。
-                Task<AssetPreloadResult> work = Task.Run(() => RunPrepare(spec, skeletonPath, adapter, token, workState));
+                Task<AssetPreloadResult> work = Task.Run(() => RunPrepare(spec, adapter, token, workState));
                 active[spec] = new InFlightEntry(work, workState);
             }
         }
 
         AssetPreloadResult RunPrepare(
             SkeletonAssetSource spec,
-            string skeletonPath,
             ISpineRuntimeAdapter adapter,
             CancellationToken token,
             WorkState workState)
@@ -266,7 +296,6 @@ namespace SpriteEvo.Assets
             try
             {
                 token.ThrowIfCancellationRequested();
-                SkeletonFileVersion.Validate(skeletonPath, spec.BinarySkeleton, spec.RuntimeVersion);
                 Func<CancellationToken, ISkeletonPreparedAsset> prepareWork = adapter.CreatePrepareWork(spec);
                 if (prepareWork != null)
                 {
@@ -321,6 +350,7 @@ namespace SpriteEvo.Assets
                         if (readyMap.TryGetValue(spec, out LinkedListNode<PreparedEntry> existing))
                         {
                             readyList.Remove(existing);
+                            readyBytes -= existing.Value.EstimatedBytes;
                             if (existing.Value.Result.Prepared != null)
                             {
                                 toDispose ??= [];
@@ -328,9 +358,12 @@ namespace SpriteEvo.Assets
                             }
                         }
 
-                        AssetPreloadResult result = new(failure == null ? prepared : null, failure);
-                        LinkedListNode<PreparedEntry> node = readyList.AddLast(new PreparedEntry(spec, result));
+                        ISkeletonPreparedAsset storedPrepared = failure == null ? prepared : null;
+                        long estimatedBytes = MeasurePreparedBytes(storedPrepared);
+                        AssetPreloadResult result = new(storedPrepared, failure);
+                        LinkedListNode<PreparedEntry> node = readyList.AddLast(new PreparedEntry(spec, result, estimatedBytes));
                         readyMap[spec] = node;
+                        readyBytes += estimatedBytes;
                         TrimUnclaimedLocked(ref toDispose);
                     }
                     else if (failure == null && prepared != null)
@@ -348,13 +381,15 @@ namespace SpriteEvo.Assets
 
         void TrimUnclaimedLocked(ref List<ISkeletonPreparedAsset> evicted)
         {
-            while (readyList.Count > MaxUnclaimedPrepared)
+            // 按个数与字节预算双上限淘汰最旧未认领项；超过字节上限时至少保留最新完成的一项，避免刚解码完立刻自淘汰。
+            while (readyList.Count > MaxUnclaimedPrepared || (readyBytes > maxUnclaimedBytes && readyList.Count > 1))
             {
                 LinkedListNode<PreparedEntry> oldest = readyList.First;
                 if (oldest == null) break;
 
                 readyList.RemoveFirst();
                 readyMap.Remove(oldest.Value.Source);
+                readyBytes -= oldest.Value.EstimatedBytes;
                 if (oldest.Value.Result.Prepared != null)
                 {
                     evicted ??= [];
@@ -363,13 +398,27 @@ namespace SpriteEvo.Assets
             }
         }
 
+        static long MeasurePreparedBytes(ISkeletonPreparedAsset prepared)
+        {
+            return prepared is ISizedPreparedAsset sized && sized.EstimatedBytes > 0L
+                ? sized.EstimatedBytes
+                : 0L;
+        }
+
         static void DisposePreparedList(List<ISkeletonPreparedAsset> items)
         {
             if (items == null) return;
 
             for (int index = 0; index < items.Count; index++)
             {
-                items[index].Dispose();
+                try
+                {
+                    items[index].Dispose();
+                }
+                catch (Exception exception)
+                {
+                    Log.Error($"[SpriteEvo] Failed to dispose prepared Spine asset during preloader cleanup: {exception}");
+                }
             }
         }
     }

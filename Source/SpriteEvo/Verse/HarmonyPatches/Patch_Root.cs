@@ -13,6 +13,7 @@ namespace SpriteEvo.HarmonyPatches
         static void Postfix_Update()
         {
             SkeletonControllerExtensions.DrainPendingCancellations();
+            EvoTaskVerseRuntime.DrainGameTickMaintenance();
             EvoTaskVerseRuntime.TickRealTime(Time.unscaledDeltaTime);
         }
     }

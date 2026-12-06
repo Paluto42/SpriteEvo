@@ -10,6 +10,7 @@
     <PackageReference Include="Krafs.Rimworld.Ref" PrivateAssets="all" ExcludeAssets="runtime" />
     <PackageReference Include="Lib.Harmony" PrivateAssets="all" ExcludeAssets="runtime" />
     <Publicize Include="RimWorld" MemberPattern="^RimWorldWaylith\.Imgui\.ImGuiGuiBackend\.(frameActive|drawingEnabled|drawList|materialDraws|TryResolveTexture)$" IncludeVirtualMembers="false" />
+    <Publicize Include="Assembly-CSharp" MemberPattern="^Verse\.PawnRenderer\.(DefaultRenderFlagsNow|GetBodyPos|GetDrawParms)$" IncludeVirtualMembers="false" />
     <InternalsVisibleTo Include="Spine38.Waylith" />
     <InternalsVisibleTo Include="Spine42.Waylith" />
   </ItemGroup>

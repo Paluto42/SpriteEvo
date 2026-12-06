@@ -31,16 +31,95 @@ namespace SpriteEvo.Behaviors
         const int MaxActionDepth = 8;
 
         static readonly List<Func<BehaviorContext, SkeletonBehavior>> globalProviders = [];
+        static readonly List<BehaviorRunner> activeGameTickRunners = [];
+        static readonly List<BehaviorRunner> gameTickScratch = [];
+        static bool dispatchingGameTick;
 
         readonly BehaviorContext context;
         readonly List<BehaviorEntry> activeBehaviors;
+        List<BehaviorEntry> gameTickBehaviors;
         List<SkeletonBehavior> pendingBehaviors;
         RunnerState state;
+        int gameTickRegistryIndex = -1;
         int actionDepth;
         int facingGeneration;
         int variantGeneration;
 
-        internal static bool HasGlobalProviders => globalProviders.Count > 0;
+        internal static int ActiveGameTickRunnerCount => activeGameTickRunners.Count;
+
+        internal static void ClearActiveGameTickRunners()
+        {
+            for (int index = 0; index < activeGameTickRunners.Count; index++)
+            {
+                activeGameTickRunners[index].gameTickRegistryIndex = -1;
+            }
+            activeGameTickRunners.Clear();
+            if (!dispatchingGameTick)
+            {
+                gameTickScratch.Clear();
+            }
+        }
+
+        internal static void DispatchGameTick()
+        {
+            if (activeGameTickRunners.Count == 0) return;
+
+            if (dispatchingGameTick)
+            {
+                // 防御重入：嵌套触发时使用独立快照，避免篡改外层复用的遍历缓冲。
+                List<BehaviorRunner> nestedSnapshot = [.. activeGameTickRunners];
+                for (int index = 0; index < nestedSnapshot.Count; index++)
+                {
+                    nestedSnapshot[index].GameTick();
+                }
+                return;
+            }
+
+            dispatchingGameTick = true;
+            gameTickScratch.Clear();
+            gameTickScratch.AddRange(activeGameTickRunners);
+            try
+            {
+                for (int index = 0; index < gameTickScratch.Count; index++)
+                {
+                    gameTickScratch[index].GameTick();
+                }
+            }
+            finally
+            {
+                gameTickScratch.Clear();
+                dispatchingGameTick = false;
+            }
+        }
+
+        static bool IsMapHostKind(SkeletonHostKind hostKind)
+        {
+            return hostKind is SkeletonHostKind.MapPawn or SkeletonHostKind.MapThing or SkeletonHostKind.MapEffect;
+        }
+
+        static void RegisterGameTickRunner(BehaviorRunner runner)
+        {
+            if (runner.gameTickRegistryIndex >= 0) return;
+
+            runner.gameTickRegistryIndex = activeGameTickRunners.Count;
+            activeGameTickRunners.Add(runner);
+        }
+
+        static void UnregisterGameTickRunner(BehaviorRunner runner)
+        {
+            int index = runner.gameTickRegistryIndex;
+            if (index < 0) return;
+
+            int lastIndex = activeGameTickRunners.Count - 1;
+            if (index != lastIndex)
+            {
+                BehaviorRunner swapped = activeGameTickRunners[lastIndex];
+                activeGameTickRunners[index] = swapped;
+                swapped.gameTickRegistryIndex = index;
+            }
+            activeGameTickRunners.RemoveAt(lastIndex);
+            runner.gameTickRegistryIndex = -1;
+        }
 
         internal static void RegisterGlobalProvider(Func<BehaviorContext, SkeletonBehavior> provider)
         {
@@ -131,6 +210,7 @@ namespace SpriteEvo.Behaviors
             if (state != RunnerState.Pending) return;
 
             state = RunnerState.Attaching;
+            bool canReceiveGameTick = IsMapHostKind(context.HostKind);
             List<SkeletonBehavior> pending = pendingBehaviors;
             pendingBehaviors = null;
             if (pending != null)
@@ -159,7 +239,13 @@ namespace SpriteEvo.Behaviors
 
                     if (attachSucceeded && state == RunnerState.Attaching)
                     {
-                        activeBehaviors.Add(new BehaviorEntry(behavior, behaviorContext));
+                        BehaviorEntry entry = new(behavior, behaviorContext);
+                        activeBehaviors.Add(entry);
+                        if (canReceiveGameTick && behavior.OverridesGameTick)
+                        {
+                            gameTickBehaviors ??= [];
+                            gameTickBehaviors.Add(entry);
+                        }
                     }
                     else
                     {
@@ -171,6 +257,10 @@ namespace SpriteEvo.Behaviors
             if (state == RunnerState.Attaching)
             {
                 state = RunnerState.Attached;
+                if (gameTickBehaviors != null && gameTickBehaviors.Count > 0)
+                {
+                    RegisterGameTickRunner(this);
+                }
             }
         }
 
@@ -201,7 +291,9 @@ namespace SpriteEvo.Behaviors
         {
             if (!IsDispatchReady) return;
 
-            for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
+            // 固定本次事件所属的变体代数；若任意行为在回调内切换变体，立即中止旧骨架事件向后续行为或新等待传播。
+            int expectedVariant = variantGeneration;
+            for (int index = 0; index < activeBehaviors.Count && IsDispatchReady && variantGeneration == expectedVariant; index++)
             {
                 BehaviorEntry entry = activeBehaviors[index];
                 try
@@ -214,7 +306,7 @@ namespace SpriteEvo.Behaviors
                 }
                 try
                 {
-                    if (IsDispatchReady)
+                    if (IsDispatchReady && variantGeneration == expectedVariant)
                     {
                         entry.Behavior.TaskHost?.NotifyAnimationCompleted(track, animationName);
                     }
@@ -230,7 +322,8 @@ namespace SpriteEvo.Behaviors
         {
             if (!IsDispatchReady) return;
 
-            for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
+            int expectedVariant = variantGeneration;
+            for (int index = 0; index < activeBehaviors.Count && IsDispatchReady && variantGeneration == expectedVariant; index++)
             {
                 BehaviorEntry entry = activeBehaviors[index];
                 try
@@ -243,7 +336,7 @@ namespace SpriteEvo.Behaviors
                 }
                 try
                 {
-                    if (IsDispatchReady)
+                    if (IsDispatchReady && variantGeneration == expectedVariant)
                     {
                         entry.Behavior.TaskHost?.NotifyAnimationEvent(in eventData);
                     }
@@ -261,10 +354,6 @@ namespace SpriteEvo.Behaviors
 
             int generation = ++facingGeneration;
             context.Facing = facing;
-            for (int index = 0; index < activeBehaviors.Count; index++)
-            {
-                activeBehaviors[index].Context.Facing = facing;
-            }
             for (int index = 0; index < activeBehaviors.Count && IsDispatchReady && facingGeneration == generation; index++)
             {
                 BehaviorEntry entry = activeBehaviors[index];
@@ -284,12 +373,8 @@ namespace SpriteEvo.Behaviors
             if (!IsDispatchReady) return;
 
             int generation = ++variantGeneration;
+            // 同宿主行为共享一份宿主上下文数据，此处更新后所有行为即时读到新变体；若回调内同步切到更新变体则立即停止广播旧值。
             context.VariantId = currentVariantId;
-            // 先同步全部上下文再逐项回调；若某个回调内同步切到更新的变体，外层代数失效即刻停止广播旧值。
-            for (int index = 0; index < activeBehaviors.Count; index++)
-            {
-                activeBehaviors[index].Context.VariantId = currentVariantId;
-            }
             for (int index = 0; index < activeBehaviors.Count && IsDispatchReady && variantGeneration == generation; index++)
             {
                 BehaviorEntry entry = activeBehaviors[index];
@@ -356,11 +441,64 @@ namespace SpriteEvo.Behaviors
             return handled;
         }
 
+        void GameTick()
+        {
+            if (!IsDispatchReady || gameTickBehaviors == null || gameTickBehaviors.Count == 0 || !IsHostEligibleForGameTick())
+            {
+                return;
+            }
+
+            // 固定本次逻辑 Tick 所属的变体代数；若回调内切变体、离图或销毁宿主，立即中止后续行为分发。
+            int expectedVariant = variantGeneration;
+            for (int index = 0; index < gameTickBehaviors.Count && IsDispatchReady && variantGeneration == expectedVariant; index++)
+            {
+                if (index > 0 && !IsHostEligibleForGameTick()) break;
+
+                BehaviorEntry entry = gameTickBehaviors[index];
+                try
+                {
+                    entry.Behavior.OnGameTick(entry.Context);
+                }
+                catch (Exception exception)
+                {
+                    LogException("OnGameTick", entry.Behavior, exception);
+                }
+            }
+        }
+
+        bool IsHostEligibleForGameTick()
+        {
+            if (context.Controller is CompSkeletonBase comp)
+            {
+                if (comp.IsDestroyed || comp.isReleasing || !ReferenceEquals(comp.behaviorRunner, this)) return false;
+            }
+            else if (context.Controller is Mote_Skeleton mote)
+            {
+                if (mote.IsReleased) return false;
+            }
+
+            switch (context.HostKind)
+            {
+                case SkeletonHostKind.MapPawn:
+                    Pawn pawn = context.Pawn ?? context.Thing as Pawn;
+                    return pawn != null && pawn.Spawned && !pawn.Suspended && !pawn.Destroyed && !pawn.Dead;
+
+                case SkeletonHostKind.MapThing:
+                case SkeletonHostKind.MapEffect:
+                    Thing thing = context.Thing;
+                    return thing != null && thing.Spawned && !thing.Suspended && !thing.Destroyed;
+
+                default:
+                    return false;
+            }
+        }
+
         public void Detach()
         {
             if (state is RunnerState.Detaching or RunnerState.Detached) return;
 
             state = RunnerState.Detaching;
+            UnregisterGameTickRunner(this);
             for (int index = activeBehaviors.Count - 1; index >= 0; index--)
             {
                 BehaviorEntry entry = activeBehaviors[index];
@@ -368,6 +506,7 @@ namespace SpriteEvo.Behaviors
             }
 
             activeBehaviors.Clear();
+            gameTickBehaviors?.Clear();
             pendingBehaviors = null;
             state = RunnerState.Detached;
         }

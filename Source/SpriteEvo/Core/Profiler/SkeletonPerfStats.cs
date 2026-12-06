@@ -4,7 +4,7 @@ using Verse;
 
 namespace SpriteEvo.Profiler
 {
-    /// <summary>Pipeline Performance Sampling Data</summary>
+    // 管线单帧性能采样数据（PeakFrame 按字段汇总历史最大值，FrameIndex 固定为 0）。
     public struct SkeletonPerfFrame
     {
         public int FrameIndex;
@@ -89,7 +89,7 @@ namespace SpriteEvo.Profiler
         /// <summary>当前正在累加中的帧采样数据（非主线程返回默认值）。</summary>
         public static SkeletonPerfFrame CurrentFrame => UnityData.IsInMainThread ? currentFrame : default;
 
-        /// <summary>各指标历史峰值记录（按字段取最大；非主线程返回默认值）。</summary>
+        /// <summary>各指标历史峰值记录（按字段独立取最大，无单一帧序号，FrameIndex 固定为 0；非主线程返回默认值）。</summary>
         public static SkeletonPerfFrame PeakFrame => UnityData.IsInMainThread ? peakFrame : default;
 
         /// <summary>历史单帧总耗时峰值（毫秒）。</summary>

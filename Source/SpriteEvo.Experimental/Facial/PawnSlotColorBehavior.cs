@@ -9,7 +9,7 @@ using Verse;
 
 namespace SpriteEvo.Experimental
 {
-    [PublicApi("0.1.0", ApiStability.Experimental)]
+    [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
     public enum SlotColorSource : byte
     {
         Fixed = 0,
@@ -19,15 +19,15 @@ namespace SpriteEvo.Experimental
         Palette = 4
     }
 
-    [PublicApi("0.1.0", ApiStability.Experimental)]
+    [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
     public class SlotColorBinding
     {
         public string slot;
         public List<string> slots;
         public SlotColorSource source = SlotColorSource.Skin;
         public Color fixedColor = Color.white;
-        public List<Color32> palette;
-        // 同 paletteGroup 的绑定对同一角色抽取相同颜色。
+        public List<Color> palette;
+        // 同 paletteGroup 的绑定对同一角色共享抽取种子；各绑定调色板颜色及顺序一致时结果相同。
         public string paletteGroup;
         public Color tintMultiplier = Color.white;
 
@@ -37,7 +37,7 @@ namespace SpriteEvo.Experimental
     }
 
     // 按 XML 配置将角色肤色、发色、偏好色或调色盘同步到指定槽位。
-    [PublicApi("0.1.0", ApiStability.Experimental)]
+    [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
     public class PawnSlotColorBehavior : SkeletonBehavior
     {
         public float pollInterval = 1.0f;
@@ -148,27 +148,27 @@ namespace SpriteEvo.Experimental
 
         static bool ApplyToBindingSlots(ISkeletonController controller, SlotColorBinding binding, Color color)
         {
-            bool found = false;
+            bool anyConfigured = false;
             bool accepted = true;
-            if (!string.IsNullOrEmpty(binding.slot) && controller.HasSlot(binding.slot))
+            if (!string.IsNullOrEmpty(binding.slot))
             {
-                found = true;
-                accepted = controller.SetSlotColor(binding.slot, color);
+                anyConfigured = true;
+                accepted &= controller.SetSlotColor(binding.slot, color);
             }
 
             List<string> extraSlots = binding.slots;
-            if (extraSlots == null) return found && accepted;
+            if (extraSlots == null) return anyConfigured && accepted;
 
             for (int index = 0; index < extraSlots.Count; index++)
             {
                 string slotName = extraSlots[index];
-                if (!string.IsNullOrEmpty(slotName) && controller.HasSlot(slotName))
+                if (!string.IsNullOrEmpty(slotName))
                 {
-                    found = true;
+                    anyConfigured = true;
                     accepted &= controller.SetSlotColor(slotName, color);
                 }
             }
-            return found && accepted;
+            return anyConfigured && accepted;
         }
 
         static Color PickPaletteColor(Pawn pawn, SlotColorBinding binding)

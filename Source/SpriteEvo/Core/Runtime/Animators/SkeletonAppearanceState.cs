@@ -17,10 +17,28 @@ namespace SpriteEvo.Runtime
         public Color Color = Color.white;
         public bool FlipX;
         public int Version;
+        internal bool BaseSkinExplicit;
+        internal bool TimeScaleExplicit;
 
         public IReadOnlyList<string> DerivedOverlaySkins => derivedOverlaySkins;
 
         public IReadOnlyList<OverlaySkinLayer> OverlaySkinLayers => overlaySkinLayers;
+
+        internal IReadOnlyDictionary<string, string> AttachmentOverrides => attachmentOverrides;
+
+        internal IReadOnlyDictionary<string, Color?> SlotColorOverrides => slotColorOverrides;
+
+        internal bool HasActiveSlotColors
+        {
+            get
+            {
+                foreach (KeyValuePair<string, Color?> pair in slotColorOverrides)
+                {
+                    if (pair.Value.HasValue) return true;
+                }
+                return false;
+            }
+        }
 
         public void InitializeFrom(ISkeletonInstance instance)
         {
@@ -32,6 +50,8 @@ namespace SpriteEvo.Runtime
             TimeScale = instance.TimeScale;
             Color = instance.Color;
             FlipX = instance.FlipX;
+            BaseSkinExplicit = false;
+            TimeScaleExplicit = false;
         }
 
         public void SetDerivedOverlaySkins(IReadOnlyList<string> skins)
@@ -93,12 +113,22 @@ namespace SpriteEvo.Runtime
 
         public void SetSlotColor(string slotName, Color color)
         {
+            if (slotColorOverrides.TryGetValue(slotName, out Color? existing) &&
+                existing.HasValue &&
+                existing.Value.Equals(color))
+            {
+                return;
+            }
             slotColorOverrides[slotName] = color;
             Version++;
         }
 
         public void ClearSlotColor(string slotName)
         {
+            if (slotColorOverrides.TryGetValue(slotName, out Color? existing) && !existing.HasValue)
+            {
+                return;
+            }
             slotColorOverrides[slotName] = null;
             Version++;
         }
@@ -107,9 +137,9 @@ namespace SpriteEvo.Runtime
         {
             ArgumentNullException.ThrowIfNull(target);
 
-            if (!string.IsNullOrEmpty(BaseSkin))
+            if (!string.IsNullOrEmpty(BaseSkin) && !target.SetSkin(BaseSkin))
             {
-                target.SetSkin(BaseSkin);
+                (target as IAppearanceResettableInstance)?.ResetBaseSkinToDefault();
             }
             target.SetDerivedOverlaySkins(derivedOverlaySkins);
             SyncOverlayLayersTo(target);
@@ -119,7 +149,12 @@ namespace SpriteEvo.Runtime
 
             foreach (KeyValuePair<string, string> pair in attachmentOverrides)
             {
-                target.SetAttachment(pair.Key, pair.Value);
+                if (!target.SetAttachment(pair.Key, pair.Value))
+                {
+                    // 目标面不支持该附件时清掉该槽旧覆写（含旧普通/外借附件），回退资产默认附件。
+                    target.ClearExternalAttachment(pair.Key);
+                    (target as IAppearanceResettableInstance)?.ClearAttachmentOverride(pair.Key);
+                }
             }
 
             ApplyExternalAttachmentsTo(target);
@@ -162,6 +197,8 @@ namespace SpriteEvo.Runtime
             attachmentOverrides.Clear();
             DisposeExternalAttachments();
             slotColorOverrides.Clear();
+            BaseSkinExplicit = false;
+            TimeScaleExplicit = false;
         }
 
         void SyncOverlayLayersTo(ISkeletonInstance target)

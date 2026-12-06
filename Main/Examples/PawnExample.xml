@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Pawn integration example: copy into your mod's Defs/ folder and replace defNames and paths -->
 <Defs>
-  <!-- 1. Declare the Spine asset -->
   <SpriteEvo.SpineAssetDef>
     <defName>Example_PawnAsset</defName>
     <!-- Defaults to Spine42; Spine 3.8 exports must specify Spine38 explicitly -->
     <runtimeVersion>Spine42</runtimeVersion>
-    <!-- Directory relative to the owning mod's root folder -->
+    <!-- Resolved by active LoadFolders priority (e.g. 1.7/ before mod root) -->
     <assetFolder>Textures/Spine/ExamplePawn</assetFolder>
     <atlasFile>example.atlas.txt</atlasFile>
     <skeletonFile>example.skel.bytes</skeletonFile>
@@ -30,7 +29,7 @@
     </properties>
     <meshRender>
       <drawSize>(1.5, 1.5)</drawSize>
-      <!-- Built-in rules live in Main/1.7/Defs/EvoFacingRules.xml; omit for single-face models -->
+      <!-- Built-in rules live in 1.7/Defs/EvoFacingRules.xml; omit for single-face models -->
       <facingRule>SpriteEvo_FacingSlotFSB</facingRule>
       <slotDepth>0.001</slotDepth>
     </meshRender>
@@ -40,7 +39,8 @@
   </SpriteEvo.SpineSkeletonDef>
 
   <!--
-    Optional: multi-.skel per-facing setup (separate front/back/side files; omitted directions fall back to <asset>)
+    Optional: multi-.skel per-facing setup (separate front/back/side files; omitted directions fall back to <asset>).
+    Before uncommenting, declare the referenced SpineAssetDefs (Example_AssetFront / Example_AssetBack / Example_AssetSide).
 
   <SpriteEvo.SpineSkeletonDef>
     <defName>Example_MultiFacePawnSkeleton</defName>
@@ -62,8 +62,9 @@
 
   <!--
     Optional: single-Def multi-model variants (deterministic weighted selection by thingIDNumber;
-    variants without <asset> inherit the top-level <asset>)
-    weight = 0 不参与加权抽取，但作为唯一变体仍会被回退选中；负权重无效。
+    variants without <asset> inherit the top-level <asset>).
+    Before uncommenting, declare Example_CommanderAsset and Example_AwakenedAsset.
+    weight = 0 excludes a variant from initial weighted selection (explicit TrySetVariant only); if all variants have weight = 0, it falls back to the top-level asset or reports an error.
 
   <SpriteEvo.SpineSkeletonDef>
     <defName>Example_VariantPawnSkeleton</defName>
@@ -97,7 +98,7 @@
 
   <!--
     3. Attaching to a Pawn ThingDef:
-       - Vanilla Human already has an empty "body" channel patched in by SpriteEvo; call
+       - Vanilla Human already has empty "body" and "head" channels patched in by SpriteEvo; call
          pawn.TrySetSkeleton("Example_PawnSkeleton") at runtime without writing a patch.
        - For custom races or extra channels, add CompProperties_SkeletonPawn to ThingDef.<comps>:
 

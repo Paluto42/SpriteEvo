@@ -40,6 +40,15 @@ namespace SpriteEvo.Assets
             assetPool.Trim();
         }
 
+        internal int FailedClearGeneration => assetPool.FailedClearGeneration;
+
+        internal bool IsMarkedFailed(SkeletonAssetSource source)
+        {
+            return source != null &&
+                assetPool.TryGetPendingOrFailedState(source, out AssetLoadState state, out _) &&
+                state == AssetLoadState.Failed;
+        }
+
         internal void ClearFailedStatesForVersion(SpineRuntimeVersion version)
         {
             assetPool.ClearFailedStatesForVersion(version);
@@ -157,11 +166,10 @@ namespace SpriteEvo.Assets
                     }
 
                     string skeletonFile = Path.Combine(source.AssetFolder, source.SkeletonFile);
-                    if (!AssetPathResolver.TryResolve(source.RootDir, skeletonFile, out string path, out string error))
+                    if (!AssetPathResolver.TryResolve(source.RootDir, skeletonFile, out _, out string error))
                     {
                         throw new InvalidDataException(error);
                     }
-                    SkeletonFileVersion.Validate(path, source.BinarySkeleton, source.RuntimeVersion);
                     backendAsset = adapter.Load(source);
                     if (backendAsset == null)
                     {
@@ -171,7 +179,11 @@ namespace SpriteEvo.Assets
 
                 SkeletonDataAsset created = new(source, backendAsset);
                 assetPool.MarkReady(source, created);
-                committed = true;
+                committed = assetPool.IsPublished(source, created);
+                if (!committed)
+                {
+                    throw new InvalidOperationException($"Failed to publish Spine asset '{source.Id}' into asset pool.");
+                }
                 asset = created;
                 return true;
             }
@@ -219,6 +231,14 @@ namespace SpriteEvo.Assets
                 throw new InvalidOperationException("Clearing the asset service requires the main thread.");
             preloader.Clear();
             assetPool.Clear();
+        }
+
+        internal void InvalidateForHotReload()
+        {
+            if (!UnityData.IsInMainThread) return;
+
+            preloader.Clear();
+            assetPool.InvalidateForHotReload();
         }
 
         static bool IsRecoverableLoadException(Exception exception)

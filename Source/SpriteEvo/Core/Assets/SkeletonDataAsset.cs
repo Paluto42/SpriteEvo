@@ -3,6 +3,7 @@ using SpriteEvo.Runtime;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace SpriteEvo.Assets
@@ -30,11 +31,11 @@ namespace SpriteEvo.Assets
 
             public bool Equals(MapMaterialKey other)
             {
-                return EqualityComparer<Texture2D>.Default.Equals(Texture, other.Texture)
+                return ReferenceEquals(Texture, other.Texture)
                     && BlendMode == other.BlendMode
                     && PremultipliedAlpha == other.PremultipliedAlpha
                     && Tint.Equals(other.Tint)
-                    && EqualityComparer<Shader>.Default.Equals(Shader, other.Shader)
+                    && ReferenceEquals(Shader, other.Shader)
                     && RenderQueue == other.RenderQueue;
             }
 
@@ -42,12 +43,13 @@ namespace SpriteEvo.Assets
 
             public override int GetHashCode()
             {
+                // 纹理在销毁后 Unity 假空判等会翻转，必须使用稳定对象引用哈希确保字典可正确摘除旧材质。
                 return HashCode.Combine(
-                    Texture != null ? EqualityComparer<Texture2D>.Default.GetHashCode(Texture) : 0,
+                    RuntimeHelpers.GetHashCode(Texture),
                     BlendMode,
                     PremultipliedAlpha,
                     Tint,
-                    Shader != null ? EqualityComparer<Shader>.Default.GetHashCode(Shader) : 0,
+                    RuntimeHelpers.GetHashCode(Shader),
                     RenderQueue);
             }
         }
@@ -69,7 +71,7 @@ namespace SpriteEvo.Assets
 
             public bool Equals(DepthMaskMaterialKey other)
             {
-                return EqualityComparer<Texture2D>.Default.Equals(Texture, other.Texture)
+                return ReferenceEquals(Texture, other.Texture)
                     && Tint.Equals(other.Tint)
                     && RenderQueue == other.RenderQueue
                     && CutoffBits == other.CutoffBits;
@@ -80,7 +82,7 @@ namespace SpriteEvo.Assets
             public override int GetHashCode()
             {
                 return HashCode.Combine(
-                    Texture != null ? EqualityComparer<Texture2D>.Default.GetHashCode(Texture) : 0,
+                    RuntimeHelpers.GetHashCode(Texture),
                     Tint,
                     RenderQueue,
                     CutoffBits);
@@ -104,9 +106,9 @@ namespace SpriteEvo.Assets
 
             public bool Equals(OutlineMaterialKey other)
             {
-                return EqualityComparer<Texture2D>.Default.Equals(Texture, other.Texture)
+                return ReferenceEquals(Texture, other.Texture)
                     && Tint.Equals(other.Tint)
-                    && EqualityComparer<Shader>.Default.Equals(Shader, other.Shader)
+                    && ReferenceEquals(Shader, other.Shader)
                     && RenderQueue == other.RenderQueue;
             }
 
@@ -115,9 +117,9 @@ namespace SpriteEvo.Assets
             public override int GetHashCode()
             {
                 return HashCode.Combine(
-                    Texture != null ? EqualityComparer<Texture2D>.Default.GetHashCode(Texture) : 0,
+                    RuntimeHelpers.GetHashCode(Texture),
                     Tint,
-                    Shader != null ? EqualityComparer<Shader>.Default.GetHashCode(Shader) : 0,
+                    RuntimeHelpers.GetHashCode(Shader),
                     RenderQueue);
             }
         }
@@ -349,6 +351,28 @@ namespace SpriteEvo.Assets
             }
 
             return material;
+        }
+
+        internal void ClearMaterialCaches()
+        {
+            ReleaseMaterialDictionary(mapMaterials);
+            ReleaseMaterialDictionary(depthMaskMaterials);
+            ReleaseMaterialDictionary(outlineMaterials);
+            premultipliedMaterials.Clear();
+        }
+
+        static void ReleaseMaterialDictionary<TKey>(Dictionary<TKey, Material> table)
+        {
+            if (table.Count == 0) return;
+
+            foreach (Material mat in table.Values)
+            {
+                if (mat != null)
+                {
+                    ReleaseMaterial(mat);
+                }
+            }
+            table.Clear();
         }
 
         internal void PruneDestroyedTextureMaterials()

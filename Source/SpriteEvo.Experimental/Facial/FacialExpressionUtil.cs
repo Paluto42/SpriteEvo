@@ -5,7 +5,7 @@ using Verse;
 namespace SpriteEvo.Experimental
 {
     // 面部叠加皮肤层与反应动作的 Pawn 快捷扩展。
-    [PublicApi("0.1.0", ApiStability.Experimental)]
+    [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
     public static class FacialExpressionUtil
     {
         public const string DefaultSkinLayerKey = "SpriteEvo:face";
@@ -44,7 +44,7 @@ namespace SpriteEvo.Experimental
         {
             if (string.IsNullOrEmpty(animationName)) return false;
 
-            return pawn.TriggerSkeletonAction(new SkeletonAction(ActionReaction, animationName, 0f));
+            return pawn.TriggerSkeletonAction(new SkeletonAction(ActionReaction, animationName));
         }
     }
 }

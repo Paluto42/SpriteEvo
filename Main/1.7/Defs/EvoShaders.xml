@@ -81,10 +81,10 @@
         </shaderProgram>
     </ShaderDef>
 
-    <!-- 从前向后防重影深度裁剪着色器 -->
+    <!-- 从前向后防重影深度着色器（Normal 段写深度并支持双染色/填充，非 Normal 特效段仅深度测试不裁断） -->
     <ShaderDef Name="SpriteEvo_SkeletonDepthCutoutBase" Abstract="True">
         <shaderProgram>
-            <vertexShaderFileName>Transparent.vert.glsl</vertexShaderFileName>
+            <vertexShaderFileName>SpriteEvo/SkeletonTintBlack.vert.glsl</vertexShaderFileName>
             <fragmentShaderFileName>SpriteEvo/SkeletonDepthCutout.frag.glsl</fragmentShaderFileName>
             <transparent>true</transparent>
             <depthTest>true</depthTest>
@@ -102,12 +102,14 @@
     <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
         <defName>SpriteEvo_SkeletonDepthCutoutStraight</defName>
         <shaderProgram>
+            <fragmentShaderFileName>SpriteEvo/SkeletonDepthCutoutStraight.frag.glsl</fragmentShaderFileName>
             <blendMode>Alpha</blendMode>
         </shaderProgram>
     </ShaderDef>
     <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
         <defName>SpriteEvo_SkeletonDepthCutoutAdditive</defName>
         <shaderProgram>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlack.frag.glsl</fragmentShaderFileName>
             <depthWrite>false</depthWrite>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>One</blendDstFactor>
@@ -116,6 +118,7 @@
     <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
         <defName>SpriteEvo_SkeletonDepthCutoutAdditiveStraight</defName>
         <shaderProgram>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlackStraight.frag.glsl</fragmentShaderFileName>
             <depthWrite>false</depthWrite>
             <blendMode>Additive</blendMode>
         </shaderProgram>
@@ -123,6 +126,7 @@
     <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
         <defName>SpriteEvo_SkeletonDepthCutoutMultiply</defName>
         <shaderProgram>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlack.frag.glsl</fragmentShaderFileName>
             <depthWrite>false</depthWrite>
             <blendSrcFactor>DstColor</blendSrcFactor>
             <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
@@ -131,7 +135,7 @@
     <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
         <defName>SpriteEvo_SkeletonDepthCutoutMultiplyStraight</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/SkeletonDepthCutoutPremultiply.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlackStraightPremultiply.frag.glsl</fragmentShaderFileName>
             <depthWrite>false</depthWrite>
             <blendSrcFactor>DstColor</blendSrcFactor>
             <blendDstFactor>OneMinusSrcAlpha</blendDstFactor>
@@ -140,6 +144,7 @@
     <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
         <defName>SpriteEvo_SkeletonDepthCutoutScreen</defName>
         <shaderProgram>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlack.frag.glsl</fragmentShaderFileName>
             <depthWrite>false</depthWrite>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcColor</blendDstFactor>
@@ -148,32 +153,35 @@
     <ShaderDef ParentName="SpriteEvo_SkeletonDepthCutoutBase">
         <defName>SpriteEvo_SkeletonDepthCutoutScreenStraight</defName>
         <shaderProgram>
-            <fragmentShaderFileName>SpriteEvo/SkeletonDepthCutoutPremultiply.frag.glsl</fragmentShaderFileName>
+            <fragmentShaderFileName>SpriteEvo/SkeletonTintBlackStraightPremultiply.frag.glsl</fragmentShaderFileName>
             <depthWrite>false</depthWrite>
             <blendSrcFactor>One</blendSrcFactor>
             <blendDstFactor>OneMinusSrcColor</blendDstFactor>
         </shaderProgram>
     </ShaderDef>
 
-    <!-- 纯色填充着色器 -->
+    <!-- 纯色填充着色器（兼容可选 Tint Black 暗部颜色） -->
     <ShaderDef ParentName="SpriteEvo_SkeletonBase">
         <defName>SpriteEvo_SkeletonFill</defName>
         <shaderProgram>
+            <vertexShaderFileName>SpriteEvo/SkeletonTintBlack.vert.glsl</vertexShaderFileName>
             <fragmentShaderFileName>SpriteEvo/SkeletonFill.frag.glsl</fragmentShaderFileName>
         </shaderProgram>
     </ShaderDef>
     <ShaderDef ParentName="SpriteEvo_SkeletonBase">
         <defName>SpriteEvo_SkeletonFillStraight</defName>
         <shaderProgram>
+            <vertexShaderFileName>SpriteEvo/SkeletonTintBlack.vert.glsl</vertexShaderFileName>
             <fragmentShaderFileName>SpriteEvo/SkeletonFillStraight.frag.glsl</fragmentShaderFileName>
             <blendMode>Alpha</blendMode>
         </shaderProgram>
     </ShaderDef>
 
-    <!-- 外轮廓描边着色器（底层扩张描边与纯空心外框） -->
+    <!-- 外轮廓描边着色器（底层扩张描边与纯空心外框，按图区边界裁限防跨区渗色） -->
     <ShaderDef ParentName="SpriteEvo_SkeletonBase">
         <defName>SpriteEvo_SkeletonOutline</defName>
         <shaderProgram>
+            <vertexShaderFileName>SpriteEvo/SkeletonOutline.vert.glsl</vertexShaderFileName>
             <fragmentShaderFileName>SpriteEvo/SkeletonOutline.frag.glsl</fragmentShaderFileName>
             <blendMode>Alpha</blendMode>
         </shaderProgram>
@@ -181,6 +189,7 @@
     <ShaderDef ParentName="SpriteEvo_SkeletonBase">
         <defName>SpriteEvo_SkeletonOutlineOnly</defName>
         <shaderProgram>
+            <vertexShaderFileName>SpriteEvo/SkeletonOutline.vert.glsl</vertexShaderFileName>
             <fragmentShaderFileName>SpriteEvo/SkeletonOutlineOnly.frag.glsl</fragmentShaderFileName>
             <blendMode>Alpha</blendMode>
         </shaderProgram>

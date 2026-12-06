@@ -17,7 +17,9 @@ namespace SpriteEvo.Serialization
             if (context.IsCleared || context.ActiveDef != context.DefaultDef || context.HasFollow) return true;
 
             SkeletonDefaults defaults = context.ResolveDefaults();
-            if (context.CurrentVariantId != defaults.InitialVariantId || context.CurrentSkin != defaults.Skin) return true;
+            bool hasResolvedVariant = context.State.initialVariantResolved || !string.IsNullOrEmpty(context.CurrentVariantId);
+            if ((hasResolvedVariant && context.CurrentVariantId != defaults.InitialVariantId) || context.CurrentSkin != defaults.Skin) return true;
+            if (context.IsSkinExplicit || context.IsTimeScaleExplicit || context.State.lastHorizontalWest) return true;
             if (context.CurrentAnimation != defaults.Animation || context.CurrentLoop != defaults.Loop) return true;
             if (Math.Abs(context.CurrentTimeScale - defaults.TimeScale) > 0.0001f) return true;
             if (context.CurrentFlipX || context.CurrentColor != Color.white) return true;
@@ -68,37 +70,40 @@ namespace SpriteEvo.Serialization
             List<TrackState> tracks = context.GetPersistableTracks(in defaults);
             bool hasTrackZeroCurrent = SkeletonCompState.TryFindSavedCurrentEntry(tracks, 0, out _);
 
-            Scribe_Values.Look(ref variant, "variant", defaults.InitialVariantId, false);
-            Scribe_Values.Look(ref skin, "skin", defaults.Skin, false);
+            if (state.initialVariantResolved || !string.IsNullOrEmpty(variant))
+            {
+                Scribe_Values.Look(ref variant, "variant", defaults.InitialVariantId, false);
+            }
+            Scribe_Values.Look(ref skin, "skin", defaults.Skin, context.IsSkinExplicit);
             if (!hasTrackZeroCurrent)
             {
                 // 仅当轨道数据未覆盖主轨时才写顶层 animation/loop，避免与 <tracks> 重复落盘。
                 Scribe_Values.Look(ref animation, "animation", defaults.Animation, false);
                 Scribe_Values.Look(ref loop, "loop", defaults.Loop, false);
             }
-            Scribe_Values.Look(ref timeScale, "timeScale", defaults.TimeScale, false);
+            Scribe_Values.Look(ref timeScale, "timeScale", defaults.TimeScale, context.IsTimeScaleExplicit);
             Scribe_Values.Look(ref flipX, "flipX", false, false);
             Scribe_Values.Look(ref state.lastHorizontalWest, "west", false, false);
             Scribe_Values.Look(ref color, "color", Color.white, false);
 
-            if (context.HasOverlaySkins)
+            List<SavedOverlaySkin> overlays = context.BuildSavedOverlaySkinsForScribe();
+            if (overlays != null && overlays.Count > 0)
             {
-                List<SavedOverlaySkin> overlays = state.activeOverlaySkins;
                 Scribe_Collections.Look(ref overlays, "overlaySkins", LookMode.Deep);
             }
-            if (context.HasAttachments)
+            Dictionary<string, string> attachments = context.BuildAttachmentsForSave();
+            if (attachments != null && attachments.Count > 0)
             {
-                Dictionary<string, string> attachments = state.activeAttachments;
                 Scribe_Collections.Look(ref attachments, "attachments", LookMode.Value, LookMode.Value);
             }
-            if (context.HasExternalAttachments)
+            List<SavedExternalAttachment> externals = context.BuildSavedExternalAttachmentsForScribe();
+            if (externals != null && externals.Count > 0)
             {
-                List<SavedExternalAttachment> externals = state.activeExternalAttachments;
                 Scribe_Collections.Look(ref externals, "externalAttachments", LookMode.Deep);
             }
-            if (context.HasSlotColors)
+            Dictionary<string, Color> slotColors = context.BuildSlotColorsForSave();
+            if (slotColors != null && slotColors.Count > 0)
             {
-                Dictionary<string, Color> slotColors = state.activeSlotColors;
                 Scribe_Collections.Look(ref slotColors, "slotColors", LookMode.Value, LookMode.Value);
             }
             if (tracks != null && tracks.Count > 0)

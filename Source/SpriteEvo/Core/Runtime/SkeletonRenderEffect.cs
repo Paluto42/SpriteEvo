@@ -43,6 +43,8 @@ namespace SpriteEvo.Runtime
 
         public bool HasOutline { get; private init; }
 
+        internal bool IsOutlineOnly { get; private init; }
+
         public Color OutlineColor { get; private init; }
 
         public float OutlineWidth { get; private init; }
@@ -109,12 +111,13 @@ namespace SpriteEvo.Runtime
             };
         }
 
-        // 仅输出描边轮廓：主段直接替换为 OutlineOnly 着色器，因此不启用额外的描边段（HasOutline 保持为 false）。
+        // 仅输出描边轮廓：仅绘制 Normal 段并使用 OutlineOnly 着色器，跳过非 Normal 混合段且不启用额外描边段。
         public static SkeletonRenderEffect CreateOutlineOnly(Color outlineColor, float outlineWidth, float outlineAlphaCutoff)
         {
             Shader outlineOnly = SkeletonShaders.OutlineOnly;
             return DefaultEnabled with
             {
+                IsOutlineOnly = true,
                 NormalStraightShader = outlineOnly,
                 NormalPremultipliedShader = outlineOnly,
                 OutlineColor = outlineColor,

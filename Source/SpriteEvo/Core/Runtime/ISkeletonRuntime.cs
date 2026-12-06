@@ -170,6 +170,42 @@ namespace SpriteEvo.Runtime
         ISkeletonBackendAsset FinalizeOnMainThread();
     }
 
+    // 可选内部接口：报告后台预解码尚未上传显存的 CPU 像素/编码缓冲字节数，供预加载队列按字节上限淘汰。
+    internal interface ISizedPreparedAsset
+    {
+        long EstimatedBytes { get; }
+    }
+
+    // 跨 Spine 3.8 / 4.2 后端共享的实例编号分配器，避免两版实例在姿态缓存键中撞号。
+    internal static class SkeletonInstanceIds
+    {
+        static int nextId;
+
+        internal static int Next() => Interlocked.Increment(ref nextId);
+    }
+
+    /// <summary>可选后端接口：供多面外观重放失败回退与辅轨清理复用，避免调用会清除用户附件覆写的 ResetToSetupPose。</summary>
+    public interface IAppearanceResettableInstance
+    {
+        void ResetBaseSkinToDefault();
+
+        void ClearAttachmentOverride(string slotName);
+
+        void ResetBonesToSetupPose();
+    }
+
+    // 辅助实例（肖像/多朝向副本）判断是否仅需按时钟推进 TrackTime，避免每帧整轨读取与重建。
+    internal interface ITrackSyncFastPathInstance
+    {
+        bool CanFastSyncTrackTimes();
+    }
+
+    // 可选内部接口：允许后端在构段时顺手记录单段最大槽序，地图深度钳制按 O(段数) 读取。
+    internal interface IMaxSlotOrderInstance
+    {
+        int GetSegmentMaxSlotOrder(int index);
+    }
+
     public interface ISpineRuntimeAdapter
     {
         SpineRuntimeVersion Version { get; }

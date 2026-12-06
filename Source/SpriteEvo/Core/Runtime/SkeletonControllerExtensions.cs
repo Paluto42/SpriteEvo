@@ -9,6 +9,7 @@ namespace SpriteEvo.Runtime
     internal interface IAnimationWaitTarget
     {
         bool CanWaitForAnimation { get; }
+        string NormalizeAnimationName(string animationName);
     }
 
     public static class SkeletonControllerExtensions
@@ -43,8 +44,44 @@ namespace SpriteEvo.Runtime
             }
             if (controller is IAnimationWaitTarget { CanWaitForAnimation: false }) return EvoTask.FromCanceled();
 
-            AnimationCompleteWaiter waiter = new(controller, track, animationName, cancellationToken);
+            AnimationCompleteWaiter waiter = new(controller, track, NormalizeForController(controller, animationName), cancellationToken);
             return waiter.Task;
+        }
+
+        // 变体热换后取消在新骨架对应轨道上已不存在的动画等待，避免挂死或被后续同名重播误唤醒。
+        internal static void CancelUnmigratedWaitersForController(ISkeletonController controller)
+        {
+            if (controller == null || !activeWaitersByController.TryGetValue(controller, out List<AnimationCompleteWaiter> waiters) || waiters.Count == 0)
+            {
+                return;
+            }
+
+            List<AnimationCompleteWaiter> stale = null;
+            for (int index = 0; index < waiters.Count; index++)
+            {
+                AnimationCompleteWaiter waiter = waiters[index];
+                string current = controller.GetAnimation(waiter.TargetTrack);
+                if (string.IsNullOrEmpty(current) ||
+                    (!string.IsNullOrEmpty(waiter.TargetAnimation) && current != waiter.TargetAnimation && !controller.HasAnimation(waiter.TargetAnimation)))
+                {
+                    (stale ??= []).Add(waiter);
+                }
+            }
+            if (stale == null) return;
+
+            for (int index = 0; index < stale.Count; index++)
+            {
+                stale[index].TryCancelOnMainThread(CancellationToken.None);
+            }
+        }
+
+        static string NormalizeForController(ISkeletonController controller, string animationName)
+        {
+            if (string.IsNullOrEmpty(animationName)) return animationName;
+
+            return controller is IAnimationWaitTarget target
+                ? target.NormalizeAnimationName(animationName)
+                : animationName;
         }
 
         // 在主线程排空来自后台线程的取消请求，避免将续体和无锁任务池拉到后台线程执行。
@@ -164,6 +201,10 @@ namespace SpriteEvo.Runtime
             int settled;
             int cancelRequested;
 
+            public int TargetTrack => targetTrack;
+
+            public string TargetAnimation => targetAnimation;
+
             public EvoTask Task => completion.Task;
 
             public AnimationCompleteWaiter(ISkeletonController controller, int track, string animationName, CancellationToken cancellationToken)
@@ -261,7 +302,8 @@ namespace SpriteEvo.Runtime
         {
             if (controller == null || track < 0 || string.IsNullOrEmpty(animationName)) return false;
 
-            if (controller.GetAnimation(track) == animationName &&
+            string normalized = NormalizeForController(controller, animationName);
+            if (controller.GetAnimation(track) == normalized &&
                 controller.GetLoop(track) == loop)
             {
                 return true;
@@ -277,7 +319,8 @@ namespace SpriteEvo.Runtime
                 return false;
             }
 
-            if (controller.GetAnimation(track) == animationName &&
+            string normalized = NormalizeForController(controller, animationName);
+            if (controller.GetAnimation(track) == normalized &&
                 controller.GetLoop(track) == loop)
             {
                 return true;
@@ -322,9 +365,12 @@ namespace SpriteEvo.Runtime
         static bool TryGetFixedTimeScale(ISkeletonController controller, string animationName, float targetDuration, out float scale)
         {
             scale = 0f;
+            float globalScale = controller.TimeScale;
+            // 按传给 Advance 的外部时长折算轨道倍速；全局暂停（TimeScale <= 0）时无法按时播完。
+            if (!float.IsFinite(globalScale) || globalScale <= 0f) return false;
             if (!controller.TryGetAnimationDuration(animationName, out float duration) || duration <= 0f) return false;
 
-            scale = duration / targetDuration;
+            scale = duration / (targetDuration * globalScale);
             return float.IsFinite(scale) && scale > 0f;
         }
     }

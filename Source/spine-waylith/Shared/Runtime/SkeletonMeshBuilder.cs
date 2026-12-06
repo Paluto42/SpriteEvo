@@ -14,14 +14,15 @@ namespace Spine38.Waylith.Runtime;
 internal class SkeletonMeshBuilder
 {
     static readonly int[] QuadTriangles = [0, 1, 2, 2, 3, 0];
+    static readonly Color32 White32 = new(255, 255, 255, 255);
 
-    readonly SkeletonClipping clipping = new();
     readonly List<SkeletonRenderSegment> segments = [];
 
     readonly bool useClipping;
     readonly int slotCount;
     readonly byte[] visibleDirections;
 
+    SkeletonClipping clipping;
     Color32[] slotTints;
     float[] worldVertices = new float[8];
 
@@ -37,22 +38,34 @@ internal class SkeletonMeshBuilder
             : null;
     }
 
-    public void SetSlotTint(int index, Color32 color)
+    public bool SetSlotTint(int index, Color32 color)
     {
         if (slotTints == null)
         {
+            if (ColorsEqual(color, White32)) return false;
+
             slotTints = new Color32[slotCount];
-            Array.Fill(slotTints, (Color32)Color.white);
+            Array.Fill(slotTints, White32);
+            slotTints[index] = color;
+            return true;
         }
+        if (ColorsEqual(slotTints[index], color)) return false;
+
         slotTints[index] = color;
+        return true;
     }
 
-    public void ClearSlotTint(int index)
+    public bool ClearSlotTint(int index)
     {
-        if (slotTints != null)
-        {
-            slotTints[index] = Color.white;
-        }
+        if (slotTints == null || ColorsEqual(slotTints[index], White32)) return false;
+
+        slotTints[index] = White32;
+        return true;
+    }
+
+    static bool ColorsEqual(Color32 a, Color32 b)
+    {
+        return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
     }
 
     public Color32 GetSlotTint(int index)
@@ -85,18 +98,30 @@ internal class SkeletonMeshBuilder
                 {
                     if (slot.Attachment is ClippingAttachment clip && useClipping)
                     {
+                        // 同一过渡槽可同时结束前一裁剪区并开启新裁剪区，必须先结束旧裁剪再启动新裁剪。
+                        if (clipping != null && clipping.IsClipping)
+                        {
+                            clipping.ClipEnd(slot);
+                        }
+                        clipping ??= new SkeletonClipping();
                         clipping.ClipStart(slot, clip);
                         continue;
                     }
                     AppendSlot(skeleton, slot, i);
                 }
                 // 结束槽可以无附件、不可见，或属于另一个朝向；都要结束当前剪裁。
-                clipping.ClipEnd(slot);
+                if (clipping != null && clipping.IsClipping)
+                {
+                    clipping.ClipEnd(slot);
+                }
             }
         }
         finally
         {
-            clipping.ClipEnd();
+            if (clipping != null && clipping.IsClipping)
+            {
+                clipping.ClipEnd();
+            }
         }
     }
 
@@ -145,7 +170,7 @@ internal class SkeletonMeshBuilder
 
         float[] positions = worldVertices;
         int indexCount = indices.Length;
-        if (clipping.IsClipping)
+        if (clipping != null && clipping.IsClipping)
         {
 #if SPINE42
             clipping.ClipTriangles(positions, indices, indexCount, uv);

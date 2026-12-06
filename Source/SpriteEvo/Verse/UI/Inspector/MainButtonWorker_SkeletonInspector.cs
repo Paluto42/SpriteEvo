@@ -3,13 +3,13 @@ using Verse;
 
 namespace SpriteEvo.UI
 {
-    public class MainButtonWorker_SkelInspector : MainButtonWorker
+    public class MainButtonWorker_SkeletonInspector : MainButtonWorker
     {
         public override bool Visible => base.Visible && (Prefs.DevMode || EvoMod.ShowInspectorButton);
 
         public override void Activate()
         {
-            Window_SkelInspector.Toggle();
+            Window_SkeletonInspector.Toggle();
         }
     }
 }

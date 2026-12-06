@@ -32,6 +32,8 @@ namespace SpriteEvo.Assets
         readonly Dictionary<SkeletonAssetSource, LoadStateEntry> loadStates = [];
         readonly KeyedLruPool<SkeletonAssetSource, SkeletonDataAsset> assetPool;
 
+        internal int FailedClearGeneration { get; private set; }
+
         public AssetPool()
         {
             assetPool = new KeyedLruPool<SkeletonAssetSource, SkeletonDataAsset>(DefaultMaxIdleAssets, static asset => asset.InUse, OnAssetEvicted);
@@ -110,6 +112,7 @@ namespace SpriteEvo.Assets
                 entry.State == AssetLoadState.Failed)
             {
                 loadStates.Remove(source);
+                FailedClearGeneration++;
                 return true;
             }
 
@@ -121,7 +124,34 @@ namespace SpriteEvo.Assets
             // 常驻画布可以跨场景，仅淘汰闲置资源并清空加载中/失败记录。
             EnsureMainThread();
             assetPool.Clear();
-            loadStates.Clear();
+            if (loadStates.Count > 0)
+            {
+                loadStates.Clear();
+                FailedClearGeneration++;
+            }
+        }
+
+        internal void InvalidateForHotReload()
+        {
+            EnsureMainThread();
+            assetPool.InvalidateAll();
+            // 仍在活跃中的旧资产（常驻画布等）清空材质缓存，下次绘制自动绑定热重载后的新着色器。
+            assetPool.ForEachValue(static remaining =>
+            {
+                try
+                {
+                    remaining.ClearMaterialCaches();
+                }
+                catch (Exception exception)
+                {
+                    Log.Error($"[SpriteEvo] Failed to clear material cache during hot reload on '{remaining?.Source?.Id}': {exception}");
+                }
+            });
+            if (loadStates.Count > 0)
+            {
+                loadStates.Clear();
+                FailedClearGeneration++;
+            }
         }
 
         internal void NotifyInUse(SkeletonDataAsset asset)
@@ -158,13 +188,26 @@ namespace SpriteEvo.Assets
             }
         }
 
+        internal bool IsPublished(SkeletonAssetSource source, SkeletonDataAsset asset)
+        {
+            return source != null && asset != null && assetPool.TryPeek(source, out SkeletonDataAsset current) && ReferenceEquals(current, asset);
+        }
+
         internal void MarkReady(SkeletonAssetSource source, SkeletonDataAsset asset)
         {
             if (source == null || asset == null) return;
 
             asset.Pool = this;
             loadStates.Remove(source);
-            assetPool.Store(source, asset, asset.InUse);
+            try
+            {
+                assetPool.Store(source, asset, asset.InUse);
+            }
+            catch (Exception exception)
+            {
+                // 旧资产淘汰释放异常与新资产发布隔离，避免新资产留在就绪表同时被调用方回滚销毁。
+                Log.Error($"[SpriteEvo] Exception while evicting old Spine asset during Store('{source.Id}'): {exception}");
+            }
         }
 
         internal void MarkFailed(SkeletonAssetSource source, string error)
@@ -194,6 +237,7 @@ namespace SpriteEvo.Assets
             {
                 loadStates.Remove(removable[index]);
             }
+            FailedClearGeneration++;
         }
 
         static void EnsureMainThread()
@@ -203,9 +247,27 @@ namespace SpriteEvo.Assets
 
         void OnAssetEvicted(SkeletonDataAsset asset)
         {
-            asset.ReleaseResources();
+            try
+            {
+                asset.ReleaseResources();
+            }
+            catch (Exception exception)
+            {
+                Log.Error($"[SpriteEvo] Failed to release evicted Spine asset '{asset?.Source?.Id}': {exception}");
+            }
+
             // 外部图集资产释放后，立即清理其余宿主资产上指向已销毁纹理的材质缓存，防止反复重载持续累积。
-            assetPool.ForEachValue(static remaining => remaining.PruneDestroyedTextureMaterials());
+            assetPool.ForEachValue(static remaining =>
+            {
+                try
+                {
+                    remaining.PruneDestroyedTextureMaterials();
+                }
+                catch (Exception exception)
+                {
+                    Log.Error($"[SpriteEvo] Failed to prune destroyed texture materials on '{remaining?.Source?.Id}': {exception}");
+                }
+            });
         }
     }
 }

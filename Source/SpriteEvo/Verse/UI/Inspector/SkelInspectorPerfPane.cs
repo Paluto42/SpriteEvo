@@ -22,12 +22,7 @@ namespace SpriteEvo.UI
         readonly struct PerfInstanceRow
         {
             public readonly SkeletonHandle Handle;
-            public readonly string Label;
             public readonly string AnimName;
-            public readonly string SegmentsText;
-            public readonly string TrianglesText;
-            public readonly string BonesText;
-            public readonly string SlotsText;
             public readonly int Segments;
             public readonly int Triangles;
             public readonly int Bones;
@@ -35,7 +30,6 @@ namespace SpriteEvo.UI
 
             public PerfInstanceRow(
                 SkeletonHandle handle,
-                string label,
                 string animName,
                 int segments,
                 int triangles,
@@ -43,17 +37,31 @@ namespace SpriteEvo.UI
                 int slots)
             {
                 Handle = handle;
-                Label = label;
                 AnimName = animName;
                 Segments = segments;
                 Triangles = triangles;
                 Bones = bones;
                 Slots = slots;
-                SegmentsText = segments.ToString();
-                TrianglesText = triangles.ToString();
-                BonesText = bones.ToString();
-                SlotsText = slots.ToString();
             }
+        }
+
+        sealed class CachedRowText
+        {
+            public SkeletonHostKind HostKind;
+            public Thing Thing;
+            public Pawn Pawn;
+            public SkeletonDefBase Def;
+            public string Channel;
+            public string EntityName;
+            public string Label;
+            public int Segments = int.MinValue;
+            public int Triangles = int.MinValue;
+            public int Bones = int.MinValue;
+            public int Slots = int.MinValue;
+            public string SegmentsText;
+            public string TrianglesText;
+            public string BonesText;
+            public string SlotsText;
         }
 
         const float MetricsRefreshIntervalSeconds = 0.5f;
@@ -65,6 +73,8 @@ namespace SpriteEvo.UI
         static readonly Color DrawBarColor = new(0.44f, 0.68f, 0.50f, 0.90f);
 
         readonly List<PerfInstanceRow> rows = [];
+        readonly Dictionary<SkeletonHandle, CachedRowText> rowTextCache = new(ReferenceEqualityComparer.Instance);
+        readonly List<SkeletonHandle> tmpStaleCacheKeys = [];
         PerfSortMode sortMode = PerfSortMode.Triangles;
         Vector2 leftScroll;
         Vector2 rightScroll;
@@ -76,6 +86,7 @@ namespace SpriteEvo.UI
         // 按固定时间窗口聚合已结算帧并间歇刷新 UI，避免渲染帧率高于游戏 TPS 时读数在有/无 Tick 帧之间高频跳变。
         int lastObservedRecordedFrames = -1;
         float lastPublishTime = -1f;
+        float lastLiveCountersTime = -1f;
         bool hasPublishedDisplay;
         bool metricsDirty = true;
         bool lastObservedEnabled;
@@ -146,6 +157,7 @@ namespace SpriteEvo.UI
             lastObservedRecordedFrames = recorded;
             lastObservedEnabled = enabled;
             lastPublishTime = -1f;
+            lastLiveCountersTime = -1f;
             hasPublishedDisplay = false;
             metricsDirty = true;
             displayAdvMs = 0.0;
@@ -159,6 +171,8 @@ namespace SpriteEvo.UI
         public void Reset()
         {
             rows.Clear();
+            rowTextCache.Clear();
+            tmpStaleCacheKeys.Clear();
             leftScroll = Vector2.zero;
             rightScroll = Vector2.zero;
             lastLeftContentHeight = 520f;
@@ -256,88 +270,97 @@ namespace SpriteEvo.UI
                 now - lastPublishTime >= MetricsRefreshIntervalSeconds ||
                 now < lastPublishTime;
             bool needInitialData = !hasPublishedDisplay && windowFrames > 0;
-            if (!metricsDirty && !stateChanged && !needInitialData && (!enabled || !intervalElapsed))
+            bool countersIntervalElapsed = lastLiveCountersTime < 0f ||
+                now - lastLiveCountersTime >= MetricsRefreshIntervalSeconds ||
+                now < lastLiveCountersTime;
+            bool refreshTiming = metricsDirty || stateChanged || needInitialData || (enabled && intervalElapsed);
+            if (!refreshTiming && !countersIntervalElapsed)
             {
                 return;
             }
 
-            lastObservedEnabled = enabled;
-            metricsDirty = false;
-
-            SkeletonPerfFrame peak = SkeletonPerfStats.PeakFrame;
-            int recorded = SkeletonPerfStats.RecordedFrames;
-            cachedStatusBadge = enabled ? $"Perf · Capturing ({recorded}f)" : "Perf · Paused";
-
-            if (windowFrames > 0)
+            if (refreshTiming)
             {
-                double invFrames = 1.0 / windowFrames;
-                displayAdvMs = SkeletonPerfFrame.TicksToMs(windowAdvTicks) * invFrames;
-                displayGeoMs = SkeletonPerfFrame.TicksToMs(windowGeoTicks) * invFrames;
-                displayUpMs = SkeletonPerfFrame.TicksToMs(windowUpTicks) * invFrames;
-                displayDrawMs = SkeletonPerfFrame.TicksToMs(windowDrawTicks) * invFrames;
-                double displayTotalMs = displayAdvMs + displayGeoMs + displayUpMs + displayDrawMs;
+                lastObservedEnabled = enabled;
+                metricsDirty = false;
 
-                cachedFrameBadge = enabled ? $"{MetricsRefreshIntervalSeconds:0.0}s avg · {windowFrames}f" : "Paused";
-                cachedSummaryLine = $"Avg: {displayTotalMs:0.00} ms   EMA: {SkeletonPerfStats.SmoothedTotalMs:0.00} ms   Peak: {SkeletonPerfStats.PeakTotalMs:0.00} ms";
+                SkeletonPerfFrame peak = SkeletonPerfStats.PeakFrame;
+                int recorded = SkeletonPerfStats.RecordedFrames;
+                cachedStatusBadge = enabled ? $"Perf · Capturing ({recorded}f)" : "Perf · Paused";
 
-                cachedAdvCount = FormatWindowAvg(windowAdvCount * invFrames);
-                cachedAdvAvg = displayAdvMs.ToString("0.00");
-                cachedGeoCount = FormatWindowAvg(windowGeoCount * invFrames);
-                cachedGeoAvg = displayGeoMs.ToString("0.00");
-                cachedUpCount = FormatWindowAvg(windowUpCount * invFrames);
-                cachedUpAvg = displayUpMs.ToString("0.00");
-                cachedDrawCount = FormatWindowAvg(windowDrawCount * invFrames);
-                cachedDrawAvg = displayDrawMs.ToString("0.00");
+                if (windowFrames > 0)
+                {
+                    double invFrames = 1.0 / windowFrames;
+                    displayAdvMs = SkeletonPerfFrame.TicksToMs(windowAdvTicks) * invFrames;
+                    displayGeoMs = SkeletonPerfFrame.TicksToMs(windowGeoTicks) * invFrames;
+                    displayUpMs = SkeletonPerfFrame.TicksToMs(windowUpTicks) * invFrames;
+                    displayDrawMs = SkeletonPerfFrame.TicksToMs(windowDrawTicks) * invFrames;
+                    double displayTotalMs = displayAdvMs + displayGeoMs + displayUpMs + displayDrawMs;
 
-                cachedUploadThru = $"{FormatWindowAvg(windowUpSegs * invFrames)} / {FormatWindowAvg(windowUpTris * invFrames)}   (Peak {peak.UploadedSegments} / {peak.UploadedTriangles})";
-                cachedDrawThru = $"{FormatWindowAvg(windowDrawCalls * invFrames)} / {FormatWindowAvg(windowSubSegs * invFrames)}   (Peak {peak.DrawCallCount} / {peak.SubmittedSegments})";
-                cachedMatRebind = $"{FormatWindowAvg(windowMatRebinds * invFrames)}   (Peak {peak.MaterialRebindCount})";
-                cachedPortraitSync = $"{FormatWindowAvg(windowPortraitSyncs * invFrames)}   (Peak {peak.PortraitSyncCount})";
+                    cachedFrameBadge = enabled ? $"{MetricsRefreshIntervalSeconds:0.0}s avg · {windowFrames}f" : "Paused";
+                    cachedSummaryLine = $"Avg: {displayTotalMs:0.00} ms   EMA: {SkeletonPerfStats.SmoothedTotalMs:0.00} ms   Peak: {SkeletonPerfStats.PeakTotalMs:0.00} ms";
 
-                ClearWindowAccumulator();
-                hasPublishedDisplay = true;
-                lastPublishTime = now;
+                    cachedAdvCount = FormatWindowAvg(windowAdvCount * invFrames);
+                    cachedAdvAvg = displayAdvMs.ToString("0.00");
+                    cachedGeoCount = FormatWindowAvg(windowGeoCount * invFrames);
+                    cachedGeoAvg = displayGeoMs.ToString("0.00");
+                    cachedUpCount = FormatWindowAvg(windowUpCount * invFrames);
+                    cachedUpAvg = displayUpMs.ToString("0.00");
+                    cachedDrawCount = FormatWindowAvg(windowDrawCount * invFrames);
+                    cachedDrawAvg = displayDrawMs.ToString("0.00");
+
+                    cachedUploadThru = $"{FormatWindowAvg(windowUpSegs * invFrames)} / {FormatWindowAvg(windowUpTris * invFrames)}   (Peak {peak.UploadedSegments} / {peak.UploadedTriangles})";
+                    cachedDrawThru = $"{FormatWindowAvg(windowDrawCalls * invFrames)} / {FormatWindowAvg(windowSubSegs * invFrames)}   (Peak {peak.DrawCallCount} / {peak.SubmittedSegments})";
+                    cachedMatRebind = $"{FormatWindowAvg(windowMatRebinds * invFrames)}   (Peak {peak.MaterialRebindCount})";
+                    cachedPortraitSync = $"{FormatWindowAvg(windowPortraitSyncs * invFrames)}   (Peak {peak.PortraitSyncCount})";
+
+                    ClearWindowAccumulator();
+                    hasPublishedDisplay = true;
+                    lastPublishTime = now;
+                }
+                else if (!hasPublishedDisplay)
+                {
+                    displayAdvMs = 0.0;
+                    displayGeoMs = 0.0;
+                    displayUpMs = 0.0;
+                    displayDrawMs = 0.0;
+                    cachedFrameBadge = enabled ? $"{MetricsRefreshIntervalSeconds:0.0}s avg · 0f" : "Paused";
+                    cachedSummaryLine = $"Avg: 0.00 ms   EMA: {SkeletonPerfStats.SmoothedTotalMs:0.00} ms   Peak: {SkeletonPerfStats.PeakTotalMs:0.00} ms";
+                    cachedAdvCount = "0"; cachedAdvAvg = "0.00";
+                    cachedGeoCount = "0"; cachedGeoAvg = "0.00";
+                    cachedUpCount = "0"; cachedUpAvg = "0.00";
+                    cachedDrawCount = "0"; cachedDrawAvg = "0.00";
+                    cachedUploadThru = $"0 / 0   (Peak {peak.UploadedSegments} / {peak.UploadedTriangles})";
+                    cachedDrawThru = $"0 / 0   (Peak {peak.DrawCallCount} / {peak.SubmittedSegments})";
+                    cachedMatRebind = $"0   (Peak {peak.MaterialRebindCount})";
+                    cachedPortraitSync = $"0   (Peak {peak.PortraitSyncCount})";
+                    lastPublishTime = now;
+                }
+                else
+                {
+                    // 暂停或点击 Reset Peak 后保留上一窗口均值，仅即时刷新峰值与状态标签。
+                    double displayTotalMs = displayAdvMs + displayGeoMs + displayUpMs + displayDrawMs;
+                    if (!enabled) cachedFrameBadge = "Paused";
+                    cachedSummaryLine = $"Avg: {displayTotalMs:0.00} ms   EMA: {SkeletonPerfStats.SmoothedTotalMs:0.00} ms   Peak: {SkeletonPerfStats.PeakTotalMs:0.00} ms";
+                    cachedUploadThru = ReplacePeakSuffix(cachedUploadThru, $"Peak {peak.UploadedSegments} / {peak.UploadedTriangles}");
+                    cachedDrawThru = ReplacePeakSuffix(cachedDrawThru, $"Peak {peak.DrawCallCount} / {peak.SubmittedSegments}");
+                    cachedMatRebind = ReplacePeakSuffix(cachedMatRebind, $"Peak {peak.MaterialRebindCount}");
+                    cachedPortraitSync = ReplacePeakSuffix(cachedPortraitSync, $"Peak {peak.PortraitSyncCount}");
+                    if (intervalElapsed) lastPublishTime = now;
+                }
+
+                cachedAdvEma = SkeletonPerfStats.SmoothedAdvanceMs.ToString("0.00");
+                cachedAdvPeak = peak.AdvanceMs.ToString("0.00");
+                cachedGeoEma = SkeletonPerfStats.SmoothedGeometryMs.ToString("0.00");
+                cachedGeoPeak = peak.PrepareGeometryMs.ToString("0.00");
+                cachedUpEma = SkeletonPerfStats.SmoothedUploadMs.ToString("0.00");
+                cachedUpPeak = peak.MeshUploadMs.ToString("0.00");
+                cachedDrawEma = SkeletonPerfStats.SmoothedDrawMs.ToString("0.00");
+                cachedDrawPeak = peak.DrawSubmitMs.ToString("0.00");
             }
-            else if (!hasPublishedDisplay)
-            {
-                displayAdvMs = 0.0;
-                displayGeoMs = 0.0;
-                displayUpMs = 0.0;
-                displayDrawMs = 0.0;
-                cachedFrameBadge = enabled ? $"{MetricsRefreshIntervalSeconds:0.0}s avg · 0f" : "Paused";
-                cachedSummaryLine = $"Avg: 0.00 ms   EMA: {SkeletonPerfStats.SmoothedTotalMs:0.00} ms   Peak: {SkeletonPerfStats.PeakTotalMs:0.00} ms";
-                cachedAdvCount = "0"; cachedAdvAvg = "0.00";
-                cachedGeoCount = "0"; cachedGeoAvg = "0.00";
-                cachedUpCount = "0"; cachedUpAvg = "0.00";
-                cachedDrawCount = "0"; cachedDrawAvg = "0.00";
-                cachedUploadThru = $"0 / 0   (Peak {peak.UploadedSegments} / {peak.UploadedTriangles})";
-                cachedDrawThru = $"0 / 0   (Peak {peak.DrawCallCount} / {peak.SubmittedSegments})";
-                cachedMatRebind = $"0   (Peak {peak.MaterialRebindCount})";
-                cachedPortraitSync = $"0   (Peak {peak.PortraitSyncCount})";
-                lastPublishTime = now;
-            }
-            else
-            {
-                // 暂停或点击 Reset Peak 后保留上一窗口均值，仅即时刷新峰值与状态标签。
-                double displayTotalMs = displayAdvMs + displayGeoMs + displayUpMs + displayDrawMs;
-                if (!enabled) cachedFrameBadge = "Paused";
-                cachedSummaryLine = $"Avg: {displayTotalMs:0.00} ms   EMA: {SkeletonPerfStats.SmoothedTotalMs:0.00} ms   Peak: {SkeletonPerfStats.PeakTotalMs:0.00} ms";
-                cachedUploadThru = ReplacePeakSuffix(cachedUploadThru, $"Peak {peak.UploadedSegments} / {peak.UploadedTriangles}");
-                cachedDrawThru = ReplacePeakSuffix(cachedDrawThru, $"Peak {peak.DrawCallCount} / {peak.SubmittedSegments}");
-                cachedMatRebind = ReplacePeakSuffix(cachedMatRebind, $"Peak {peak.MaterialRebindCount}");
-                cachedPortraitSync = ReplacePeakSuffix(cachedPortraitSync, $"Peak {peak.PortraitSyncCount}");
-                if (intervalElapsed) lastPublishTime = now;
-            }
 
-            cachedAdvEma = SkeletonPerfStats.SmoothedAdvanceMs.ToString("0.00");
-            cachedAdvPeak = peak.AdvanceMs.ToString("0.00");
-            cachedGeoEma = SkeletonPerfStats.SmoothedGeometryMs.ToString("0.00");
-            cachedGeoPeak = peak.PrepareGeometryMs.ToString("0.00");
-            cachedUpEma = SkeletonPerfStats.SmoothedUploadMs.ToString("0.00");
-            cachedUpPeak = peak.MeshUploadMs.ToString("0.00");
-            cachedDrawEma = SkeletonPerfStats.SmoothedDrawMs.ToString("0.00");
-            cachedDrawPeak = peak.DrawSubmitMs.ToString("0.00");
-
+            // 暂停仅冻结耗时采样，宿主数量与资产池状态保持与右侧实例列表同步刷新。
+            lastLiveCountersTime = now;
             SkeletonHostService hosts = EvoRuntime.Hosts;
             cachedHostTotalBadge = $"Total {totalActiveHandles}";
             cachedPawnDirect = $"{hosts.ActivePawnCount}  /  {hosts.ActiveDirectCount}";
@@ -530,17 +553,18 @@ namespace SpriteEvo.UI
                         Widgets.DrawBoxSolid(rowRect, SkelInspectorUi.RowStripeBg);
                     }
 
+                    CachedRowText text = GetOrUpdateRowText(in row);
                     Text.Font = GameFont.Tiny;
                     float rx = 4f;
-                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, scrollNameW, RowHeight), row.Label, SkelInspectorUi.TextPrimary, TextAnchor.MiddleLeft);
+                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, scrollNameW, RowHeight), text.Label, SkelInspectorUi.TextPrimary, TextAnchor.MiddleLeft);
                     rx += scrollNameW;
-                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, segColW, RowHeight), row.SegmentsText, row.Segments >= 8 ? SkelInspectorUi.AccentEvent : SkelInspectorUi.TextSecondary, TextAnchor.MiddleRight);
+                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, segColW, RowHeight), text.SegmentsText, row.Segments >= 8 ? SkelInspectorUi.AccentEvent : SkelInspectorUi.TextSecondary, TextAnchor.MiddleRight);
                     rx += segColW;
-                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, triColW, RowHeight), row.TrianglesText, SkelInspectorUi.TextPrimary, TextAnchor.MiddleRight);
+                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, triColW, RowHeight), text.TrianglesText, SkelInspectorUi.TextPrimary, TextAnchor.MiddleRight);
                     rx += triColW;
-                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, boneColW, RowHeight), row.BonesText, SkelInspectorUi.TextSecondary, TextAnchor.MiddleRight);
+                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, boneColW, RowHeight), text.BonesText, SkelInspectorUi.TextSecondary, TextAnchor.MiddleRight);
                     rx += boneColW;
-                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, slotColW, RowHeight), row.SlotsText, SkelInspectorUi.TextSecondary, TextAnchor.MiddleRight);
+                    SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, slotColW, RowHeight), text.SlotsText, SkelInspectorUi.TextSecondary, TextAnchor.MiddleRight);
                     rx += slotColW + 6f;
                     SkelInspectorUi.DrawTruncatedLabel(new Rect(rx, rowRect.y, animColW, RowHeight), row.AnimName, SkelInspectorUi.TextMuted, TextAnchor.MiddleLeft);
 
@@ -597,7 +621,6 @@ namespace SpriteEvo.UI
 
                 rows.Add(new PerfInstanceRow(
                     handle,
-                    FormatRowLabel(handle),
                     animName,
                     segments,
                     triangles,
@@ -605,6 +628,7 @@ namespace SpriteEvo.UI
                     slots));
             }
 
+            PruneInactiveRowTextCache();
             rows.Sort(CompareRows);
             cachedInstanceHeader = $"Heaviest Active Instances ({rows.Count})";
         }
@@ -621,7 +645,94 @@ namespace SpriteEvo.UI
             if (primary != 0) return primary;
 
             int secondary = b.Triangles.CompareTo(a.Triangles);
-            return secondary != 0 ? secondary : string.CompareOrdinal(a.Label, b.Label);
+            if (secondary != 0) return secondary;
+
+            return CompareHandleTieBreak(a.Handle, b.Handle);
+        }
+
+        static int CompareHandleTieBreak(SkeletonHandle a, SkeletonHandle b)
+        {
+            int kindCmp = a.HostKind.CompareTo(b.HostKind);
+            if (kindCmp != 0) return kindCmp;
+
+            int aId = a.Thing?.thingIDNumber ?? a.Pawn?.thingIDNumber ?? -1;
+            int bId = b.Thing?.thingIDNumber ?? b.Pawn?.thingIDNumber ?? -1;
+            int idCmp = aId.CompareTo(bId);
+            if (idCmp != 0) return idCmp;
+
+            int defCmp = string.CompareOrdinal(a.Def?.defName, b.Def?.defName);
+            if (defCmp != 0) return defCmp;
+
+            return string.CompareOrdinal(a.Channel, b.Channel);
+        }
+
+        CachedRowText GetOrUpdateRowText(in PerfInstanceRow row)
+        {
+            SkeletonHandle handle = row.Handle;
+            if (!rowTextCache.TryGetValue(handle, out CachedRowText cache))
+            {
+                cache = new CachedRowText();
+                rowTextCache[handle] = cache;
+            }
+
+            string entity = ResolveEntityName(handle);
+            if (cache.Label == null ||
+                cache.HostKind != handle.HostKind ||
+                !ReferenceEquals(cache.Thing, handle.Thing) ||
+                !ReferenceEquals(cache.Pawn, handle.Pawn) ||
+                !ReferenceEquals(cache.Def, handle.Def) ||
+                !string.Equals(cache.Channel, handle.Channel, StringComparison.Ordinal) ||
+                !string.Equals(cache.EntityName, entity, StringComparison.Ordinal))
+            {
+                cache.HostKind = handle.HostKind;
+                cache.Thing = handle.Thing;
+                cache.Pawn = handle.Pawn;
+                cache.Def = handle.Def;
+                cache.Channel = handle.Channel;
+                cache.EntityName = entity;
+                cache.Label = FormatRowLabel(handle, entity);
+            }
+
+            if (cache.Segments != row.Segments)
+            {
+                cache.Segments = row.Segments;
+                cache.SegmentsText = row.Segments.ToString();
+            }
+            if (cache.Triangles != row.Triangles)
+            {
+                cache.Triangles = row.Triangles;
+                cache.TrianglesText = row.Triangles.ToString();
+            }
+            if (cache.Bones != row.Bones)
+            {
+                cache.Bones = row.Bones;
+                cache.BonesText = row.Bones.ToString();
+            }
+            if (cache.Slots != row.Slots)
+            {
+                cache.Slots = row.Slots;
+                cache.SlotsText = row.Slots.ToString();
+            }
+            return cache;
+        }
+
+        void PruneInactiveRowTextCache()
+        {
+            if (rowTextCache.Count == 0) return;
+
+            tmpStaleCacheKeys.Clear();
+            foreach (SkeletonHandle handle in rowTextCache.Keys)
+            {
+                if (handle == null || !handle.IsActive)
+                {
+                    tmpStaleCacheKeys.Add(handle);
+                }
+            }
+            for (int index = 0; index < tmpStaleCacheKeys.Count; index++)
+            {
+                rowTextCache.Remove(tmpStaleCacheKeys[index]);
+            }
+            tmpStaleCacheKeys.Clear();
         }
 
         static void DrawBreakdownBar(Rect rect, double advanceMs, double geometryMs, double uploadMs, double drawMs)
@@ -708,7 +819,14 @@ namespace SpriteEvo.UI
             return null;
         }
 
-        static string FormatRowLabel(SkeletonHandle handle)
+        static string ResolveEntityName(SkeletonHandle handle)
+        {
+            return handle.Thing != null
+                ? handle.Thing.LabelShortCap
+                : (handle.Pawn != null ? handle.Pawn.LabelShortCap : handle.Def?.defName ?? "<Unnamed>");
+        }
+
+        static string FormatRowLabel(SkeletonHandle handle, string entity)
         {
             string kind = handle.HostKind switch
             {
@@ -719,9 +837,6 @@ namespace SpriteEvo.UI
                 SkeletonHostKind.ExternalGraphic => "ExtUI",
                 _ => "Host"
             };
-            string entity = handle.Thing != null
-                ? handle.Thing.LabelShortCap
-                : (handle.Pawn != null ? handle.Pawn.LabelShortCap : handle.Def?.defName ?? "<Unnamed>");
             string channel = !string.IsNullOrEmpty(handle.Channel) ? $" · {handle.Channel}" : string.Empty;
             string defName = handle.Def != null ? $" · {handle.Def.defName}" : string.Empty;
             return $"[{kind}] {entity}{channel}{defName}";

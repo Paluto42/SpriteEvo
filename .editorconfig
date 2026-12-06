@@ -267,10 +267,10 @@ dotnet_naming_style.begins_with_i.word_separator =
 dotnet_naming_style.begins_with_i.capitalization = pascal_case
 
 # 上游 Spine 原生运行库源码保持原样，不参与风格格式化与分析
-[Source/Spine38/**/*.cs]
+[Source/spine/Spine38/**/*.cs]
 generated_code = true
 end_of_line = unset
 
-[Source/Spine42/**/*.cs]
+[Source/spine/Spine42/**/*.cs]
 generated_code = true
 end_of_line = unset

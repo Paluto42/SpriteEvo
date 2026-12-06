@@ -22,6 +22,7 @@ internal class SkeletonRenderSegment
     public BlendMode BlendMode { get; private set; }
     public bool PremultipliedAlpha { get; private set; }
     public bool HasDarkColor { get; private set; }
+    public int MaxSlotOrder { get; private set; }
 
     internal void Begin(AtlasTexture page, BlendMode blend)
     {
@@ -29,6 +30,7 @@ internal class SkeletonRenderSegment
         BlendMode = blend;
         PremultipliedAlpha = page.PremultipliedAlpha;
         HasDarkColor = false;
+        MaxSlotOrder = 0;
         Positions.Clear();
         UVs.Clear();
         Colors.Clear();
@@ -69,6 +71,10 @@ internal class SkeletonRenderSegment
                     }
                 }
 
+                if (order > MaxSlotOrder)
+                {
+                    MaxSlotOrder = order;
+                }
                 int usableCoords = localVertexCount * 2;
                 for (int v = 0; v < usableCoords; v += 2)
                 {

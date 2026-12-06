@@ -9,8 +9,8 @@ namespace SpriteEvo.Runtime
 {
     public class SingleSkeletonAnimator : SkeletonAnimatorBase
     {
-        readonly SkeletonMapMeshes[] normalMeshes = new SkeletonMapMeshes[4];
-        SkeletonMapMeshes[] effectMeshes;
+        readonly SkeletonMeshCacheBank meshBank = new();
+        readonly SkeletonAppearanceState appearance = new();
         SkeletonDataAsset asset;
         ISkeletonInstance instance;
 
@@ -27,6 +27,8 @@ namespace SpriteEvo.Runtime
 
         protected override ISkeletonInstance ActiveInspectInstance => instance;
 
+        internal override SkeletonAppearanceState LiveAppearance => IsDisposed ? null : appearance;
+
         protected virtual int ResolveMeshSlot(SkeletonFacing facing)
         {
             return UsesSlotFiltering ? (int)facing : 0;
@@ -36,6 +38,7 @@ namespace SpriteEvo.Runtime
         {
             if (!TryAcquireAssetInstance(Model.PrimaryAsset, true, out asset, out instance)) return false;
 
+            appearance.InitializeFrom(instance);
             instance.AnimationCompleted += HandleAnimationCompleted;
             instance.AnimationEvent += HandleAnimationEvent;
             instance.AnimationEventData += HandleAnimationEventData;
@@ -75,7 +78,7 @@ namespace SpriteEvo.Runtime
             PrepareInstanceGeometry(instance, geometryFacing, suppressPoseModifier);
             if (IsDisposed || instance == null) return null;
 
-            return UpdateMeshSlot(normalMeshes, ref effectMeshes, cacheSlot, instance, asset, maxSlotDepthSpan, effect);
+            return UpdateMeshBank(meshBank, cacheSlot, suppressPoseModifier, instance, asset, maxSlotDepthSpan, effect);
         }
 
         public override ISkeletonInstance PrepareGraphicInstance(SkeletonFacing? facing)
@@ -334,9 +337,22 @@ namespace SpriteEvo.Runtime
             if (!IsDisposed && instance != null) instance.InvalidatePose();
         }
 
+        public override void ResetToSetupPose()
+        {
+            if (IsDisposed || instance == null) return;
+
+            instance.ResetToSetupPose();
+            appearance.ClearAttachmentOverrides();
+        }
+
         public override bool SetSkin(string skinName)
         {
-            return !IsDisposed && instance != null && instance.SetSkin(skinName);
+            if (IsDisposed || instance == null || !instance.SetSkin(skinName)) return false;
+
+            appearance.BaseSkin = skinName;
+            appearance.BaseSkinExplicit = true;
+            appearance.Version++;
+            return true;
         }
 
         public override bool SetOverlaySkin(string layerKey, string skinName, int order)
@@ -345,12 +361,18 @@ namespace SpriteEvo.Runtime
 
             if (string.IsNullOrEmpty(skinName)) return ClearOverlaySkin(layerKey);
 
-            return instance.SetOverlaySkin(layerKey, skinName, order);
+            if (!instance.SetOverlaySkin(layerKey, skinName, order)) return false;
+
+            appearance.SetOverlaySkin(layerKey, skinName, order);
+            return true;
         }
 
         public override bool ClearOverlaySkin(string layerKey)
         {
-            return !IsDisposed && instance != null && instance.ClearOverlaySkin(layerKey);
+            if (IsDisposed || instance == null || !instance.ClearOverlaySkin(layerKey)) return false;
+
+            appearance.ClearOverlaySkin(layerKey);
+            return true;
         }
 
         public override string GetOverlaySkin(string layerKey)
@@ -371,7 +393,10 @@ namespace SpriteEvo.Runtime
 
         public override bool SetAttachment(string slotName, string attachmentName)
         {
-            return !IsDisposed && instance != null && instance.SetAttachment(slotName, attachmentName);
+            if (IsDisposed || instance == null || !instance.SetAttachment(slotName, attachmentName)) return false;
+
+            appearance.SetAttachment(slotName, attachmentName);
+            return true;
         }
 
         public override bool SetExternalAttachment(
@@ -381,39 +406,67 @@ namespace SpriteEvo.Runtime
             string sourceSlot,
             string sourceAttachment)
         {
-            return !IsDisposed &&
-                instance != null &&
-                instance.SetExternalAttachment(slotName, sourceAsset, sourceSkin, sourceSlot, sourceAttachment);
+            if (IsDisposed ||
+                instance == null ||
+                !instance.SetExternalAttachment(slotName, sourceAsset, sourceSkin, sourceSlot, sourceAttachment))
+            {
+                return false;
+            }
+
+            appearance.MarkExternalAttachmentSlot(slotName);
+            return true;
         }
 
         public override bool ClearExternalAttachment(string slotName)
         {
-            return !IsDisposed && instance != null && instance.ClearExternalAttachment(slotName);
+            if (IsDisposed || instance == null || !instance.ClearExternalAttachment(slotName)) return false;
+
+            appearance.ClearExternalAttachment(slotName);
+            return true;
         }
 
         public override bool SetSlotColor(string slotName, Color color)
         {
-            return !IsDisposed && instance != null && instance.SetSlotColor(slotName, color);
+            if (IsDisposed || instance == null || !instance.SetSlotColor(slotName, color)) return false;
+
+            appearance.SetSlotColor(slotName, color);
+            return true;
         }
 
         public override bool ClearSlotColor(string slotName)
         {
-            return !IsDisposed && instance != null && instance.ClearSlotColor(slotName);
+            if (IsDisposed || instance == null || !instance.ClearSlotColor(slotName)) return false;
+
+            appearance.ClearSlotColor(slotName);
+            return true;
         }
 
         public override bool SetTimeScale(float value)
         {
-            return !IsDisposed && instance != null && instance.SetTimeScale(value);
+            if (IsDisposed || instance == null || !instance.SetTimeScale(value)) return false;
+
+            appearance.TimeScale = value;
+            appearance.TimeScaleExplicit = true;
+            appearance.Version++;
+            return true;
         }
 
         public override bool SetColor(Color color)
         {
-            return !IsDisposed && instance != null && instance.SetColor(color);
+            if (IsDisposed || instance == null || !instance.SetColor(color)) return false;
+
+            appearance.Color = color;
+            appearance.Version++;
+            return true;
         }
 
         public override bool SetFlipX(bool flipX)
         {
-            return !IsDisposed && instance != null && instance.SetFlipX(flipX);
+            if (IsDisposed || instance == null || !instance.SetFlipX(flipX)) return false;
+
+            appearance.FlipX = flipX;
+            appearance.Version++;
+            return true;
         }
 
         protected override void OnDispose()
@@ -422,10 +475,9 @@ namespace SpriteEvo.Runtime
             SkeletonDataAsset oldAsset = asset;
             instance = null;
             asset = null;
+            appearance.Clear();
 
-            DisposeMeshSlots(normalMeshes);
-            DisposeMeshSlots(effectMeshes);
-            effectMeshes = null;
+            meshBank.Dispose();
 
             if (oldInstance != null)
             {

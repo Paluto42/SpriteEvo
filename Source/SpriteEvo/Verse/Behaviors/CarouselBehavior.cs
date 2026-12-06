@@ -83,16 +83,23 @@ namespace SpriteEvo.Behaviors
 
             if (playingInsert)
             {
-                if (animationName != activeInsert) return;
+                if (animationName == activeInsert)
+                {
+                    playingInsert = false;
+                    activeInsert = null;
+                    baseCompleted = 0;
+                    if (ctx.Controller.GetAnimation(track) == animationName)
+                    {
+                        ctx.Controller.SetAnimation(track, baseAnimation, true);
+                    }
+                    return;
+                }
+
+                // 外部打断插播并恢复基础动画时清掉旧插播标志，继续正常计数轮播。
+                if (animationName != baseAnimation || ctx.Controller.GetAnimation(track) != baseAnimation) return;
 
                 playingInsert = false;
                 activeInsert = null;
-                baseCompleted = 0;
-                if (ctx.Controller.GetAnimation(track) == animationName)
-                {
-                    ctx.Controller.SetAnimation(track, baseAnimation, true);
-                }
-                return;
             }
 
             if (animationName != baseAnimation || ctx.Controller.GetAnimation(track) != baseAnimation) return;
@@ -109,6 +116,22 @@ namespace SpriteEvo.Behaviors
             playingInsert = true;
             activeInsert = next;
             ctx.Controller.AddAnimation(track, baseAnimation, true, 0f);
+        }
+
+        public override void OnVariantChanged(BehaviorContext ctx, string previousVariantId, string currentVariantId)
+        {
+            playingInsert = false;
+            activeInsert = null;
+            baseCompleted = 0;
+            active = ctx != null && ctx.Controller.HasAnimation(baseAnimation);
+            if (!active) return;
+
+            string current = ctx.Controller.GetAnimation(track);
+            if (!string.IsNullOrEmpty(current) && current != baseAnimation && animations != null && animations.Contains(current))
+            {
+                playingInsert = true;
+                activeInsert = current;
+            }
         }
 
         public override void OnDetach(BehaviorContext ctx)

@@ -6,6 +6,7 @@
 
 layout(location = 0) in vec4 vColor;
 layout(location = 1) in vec2 vUv;
+layout(location = 2) in vec3 vDarkColor;
 
 layout(location = 0) out vec4 outColor;
 
@@ -22,8 +23,10 @@ layout(set = 2, binding = 1) uniform sampler2D _MainTex;
 void main()
 {
     vec2 uv = vUv * uMaterial._MainTex_ST.zw + uMaterial._MainTex_ST.xy;
-    vec4 result = texture(_MainTex, uv) * uMaterial._Color * vColor;
+    vec4 tex = texture(_MainTex, uv);
+    vec4 light = uMaterial._Color * vColor;
+    vec3 rgb = tex.rgb * light.rgb + (vec3(1.0) - tex.rgb) * vDarkColor * uMaterial._Color.rgb;
     float phase = clamp(uMaterial._FillPhase, 0.0, 1.0);
-    result.rgb = mix(result.rgb, uMaterial._FillColor.rgb, phase);
-    outColor = result;
+    rgb = mix(rgb, uMaterial._FillColor.rgb, phase);
+    outColor = vec4(rgb, tex.a * light.a);
 }

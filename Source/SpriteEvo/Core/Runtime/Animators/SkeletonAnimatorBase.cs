@@ -18,9 +18,12 @@ namespace SpriteEvo.Runtime
         Action<int, string> completedHandlers;
         Action<int, string> eventHandlers;
         Action<SkeletonEventData> eventDataHandlers;
+        bool? strictValidationOverride;
         bool disposed;
 
         public SkeletonModel Model { get; private set; }
+
+        protected bool EffectiveStrictValidation => strictValidationOverride ?? (Model != null && Model.Instance.StrictValidation);
 
         public SkeletonFacing CurrentFacing { get; protected set; } = SkeletonFacing.South;
 
@@ -28,7 +31,23 @@ namespace SpriteEvo.Runtime
 
         bool IAnimationWaitTarget.CanWaitForAnimation => !disposed;
 
+        public virtual string NormalizeAnimationName(string animationName)
+        {
+            return animationName;
+        }
+
         protected virtual ISkeletonInstance ActiveInspectInstance => null;
+
+        internal virtual SkeletonAppearanceState LiveAppearance => null;
+
+        internal void SyncExplicitAppearanceFlags(bool skinExplicit, bool timeScaleExplicit)
+        {
+            SkeletonAppearanceState live = LiveAppearance;
+            if (live == null) return;
+
+            live.BaseSkinExplicit = skinExplicit;
+            live.TimeScaleExplicit = timeScaleExplicit;
+        }
 
         public int ActiveSegmentCount => !disposed && ActiveInspectInstance != null ? ActiveInspectInstance.SegmentCount : 0;
 
@@ -235,6 +254,15 @@ namespace SpriteEvo.Runtime
             AssetLoadService assets,
             out SkeletonAnimatorBase animator)
         {
+            return TryCreate(model, assets, null, out animator);
+        }
+
+        internal static bool TryCreate(
+            SkeletonModel model,
+            AssetLoadService assets,
+            bool? strictValidationOverride,
+            out SkeletonAnimatorBase animator)
+        {
             animator = null;
             if (model == null || assets == null) return false;
 
@@ -246,6 +274,7 @@ namespace SpriteEvo.Runtime
 
                 candidate.Model = model;
                 candidate.assetLoadService = assets;
+                candidate.strictValidationOverride = strictValidationOverride;
                 if (!candidate.OnInitialize())
                 {
                     candidate.Dispose();
@@ -460,10 +489,25 @@ namespace SpriteEvo.Runtime
 
         protected abstract void OnDispose();
 
+        static readonly SkeletonFacing[] PrefixFallbackOrder =
+        [
+            SkeletonFacing.South,
+            SkeletonFacing.East,
+            SkeletonFacing.North,
+            SkeletonFacing.West
+        ];
+
         protected bool TryGetReadyAsset(SkeletonAssetSource source, out SkeletonDataAsset asset)
         {
             asset = null;
             return !disposed && assetLoadService != null && assetLoadService.TryGetReady(source, out asset);
+        }
+
+        internal int AssetFailedClearGeneration => assetLoadService != null ? assetLoadService.FailedClearGeneration : 0;
+
+        internal bool IsAssetMarkedFailed(SkeletonAssetSource source)
+        {
+            return !disposed && assetLoadService != null && assetLoadService.IsMarkedFailed(source);
         }
 
         protected bool TryAcquireAssetInstance(
@@ -481,7 +525,7 @@ namespace SpriteEvo.Runtime
             asset.RetainInstance();
             try
             {
-                SkeletonInstanceOptions options = Model.Instance.WithInitialAnimation(applyInitialAnimation);
+                SkeletonInstanceOptions options = Model.Instance.WithOptions(applyInitialAnimation, EffectiveStrictValidation);
                 instance = asset.BackendAsset.CreateInstance(in options);
                 return instance != null;
             }
@@ -511,7 +555,7 @@ namespace SpriteEvo.Runtime
 
             try
             {
-                SkeletonInstanceOptions options = Model.Instance.WithInitialAnimation(applyInitialAnimation);
+                SkeletonInstanceOptions options = Model.Instance.WithOptions(applyInitialAnimation, EffectiveStrictValidation);
                 instance = existingAsset.BackendAsset.CreateInstance(in options);
                 return instance != null;
             }
@@ -590,10 +634,148 @@ namespace SpriteEvo.Runtime
             }
         }
 
+        internal static void SyncAuxiliaryTracks<TContext>(
+            ISkeletonInstance source,
+            ISkeletonInstance target,
+            ref int syncedStructureRevision,
+            ref int syncedClockRevision,
+            ref SkeletonFacing syncedFacing,
+            int trackStructureRevision,
+            int trackClockRevision,
+            SkeletonFacing facing,
+            List<TrackEntry> readBuffer,
+            List<TrackEntry> resolvedBuffer,
+            TContext context,
+            Func<TContext, string, string> resolveTargetAnimation)
+        {
+            if (syncedStructureRevision == trackStructureRevision &&
+                syncedFacing == facing &&
+                TryFastSyncAuxiliaryTrackTimes(source, target, context, resolveTargetAnimation))
+            {
+                syncedClockRevision = trackClockRevision;
+                return;
+            }
+
+            CopyTracksNormalized(source, target, readBuffer, resolvedBuffer, context, resolveTargetAnimation, resetPhysics: false);
+            syncedStructureRevision = trackStructureRevision;
+            syncedClockRevision = trackClockRevision;
+            syncedFacing = facing;
+            if (Profiler.SkeletonPerfStats.Enabled)
+            {
+                Profiler.SkeletonPerfStats.RecordPortraitSync();
+            }
+        }
+
+        static bool TryFastSyncAuxiliaryTrackTimes<TContext>(
+            ISkeletonInstance source,
+            ISkeletonInstance target,
+            TContext context,
+            Func<TContext, string, string> resolveTargetAnimation)
+        {
+            if (source is not ITrackSyncFastPathInstance sourceFast ||
+                target is not ITrackSyncFastPathInstance targetFast ||
+                !sourceFast.CanFastSyncTrackTimes() ||
+                !targetFast.CanFastSyncTrackTimes())
+            {
+                return false;
+            }
+
+            source.GetActiveTrackIndices(tmpSourceTracks);
+            target.GetActiveTrackIndices(tmpTargetTracks);
+            try
+            {
+                int targetCursor = 0;
+                for (int index = 0; index < tmpSourceTracks.Count; index++)
+                {
+                    int track = tmpSourceTracks[index];
+                    string sourceAnim = source.GetAnimation(track);
+                    if (string.IsNullOrEmpty(sourceAnim)) return false;
+
+                    string expectedTarget = resolveTargetAnimation != null
+                        ? resolveTargetAnimation(context, sourceAnim)
+                        : sourceAnim;
+                    if (string.IsNullOrEmpty(expectedTarget))
+                    {
+                        if (targetCursor < tmpTargetTracks.Count && tmpTargetTracks[targetCursor] == track)
+                        {
+                            return false;
+                        }
+                        continue;
+                    }
+
+                    if (targetCursor >= tmpTargetTracks.Count || tmpTargetTracks[targetCursor] != track)
+                    {
+                        return false;
+                    }
+                    if (target.GetAnimation(track) != expectedTarget)
+                    {
+                        return false;
+                    }
+                    targetCursor++;
+                }
+
+                if (targetCursor != tmpTargetTracks.Count) return false;
+
+                for (int index = 0; index < tmpTargetTracks.Count; index++)
+                {
+                    int track = tmpTargetTracks[index];
+                    if (!source.TryGetTrackTime(track, out float srcTime)) return false;
+
+                    string sourceAnim = source.GetAnimation(track);
+                    string targetAnim = target.GetAnimation(track);
+                    float dstTime = srcTime;
+                    if (sourceAnim != targetAnim &&
+                        source.TryGetAnimationDuration(sourceAnim, out float srcDuration) &&
+                        target.TryGetAnimationDuration(targetAnim, out float dstDuration) &&
+                        srcDuration > 0.0001f &&
+                        dstDuration > 0.0001f &&
+                        Math.Abs(srcDuration - dstDuration) > 0.0001f)
+                    {
+                        dstTime = srcTime * (dstDuration / srcDuration);
+                    }
+                    if (!target.SetTrackTime(track, dstTime)) return false;
+                }
+
+                return true;
+            }
+            finally
+            {
+                tmpSourceTracks.Clear();
+                tmpTargetTracks.Clear();
+            }
+        }
+
+        internal virtual void PreparePrimaryTrackFace(string currentAnimation)
+        {
+        }
+
         internal static bool NormalizeTrackEntries(
             List<TrackEntry> sourceEntries,
             List<TrackEntry> resolvedBuffer,
             Func<string, string> resolveTargetAnimation,
+            Func<string, bool> targetHasAnimation,
+            TryGetAnimationDurationFunc tryGetSourceDuration,
+            TryGetAnimationDurationFunc tryGetTargetDuration,
+            bool forceChanged,
+            out bool anyChanged)
+        {
+            return NormalizeTrackEntries(
+                sourceEntries,
+                resolvedBuffer,
+                resolveTargetAnimation,
+                static (resolver, name) => resolver != null ? resolver(name) : name,
+                targetHasAnimation,
+                tryGetSourceDuration,
+                tryGetTargetDuration,
+                forceChanged,
+                out anyChanged);
+        }
+
+        internal static bool NormalizeTrackEntries<TContext>(
+            List<TrackEntry> sourceEntries,
+            List<TrackEntry> resolvedBuffer,
+            TContext context,
+            Func<TContext, string, string> resolveTargetAnimation,
             Func<string, bool> targetHasAnimation,
             TryGetAnimationDurationFunc tryGetSourceDuration,
             TryGetAnimationDurationFunc tryGetTargetDuration,
@@ -623,9 +805,18 @@ namespace SpriteEvo.Runtime
                 if (!string.IsNullOrEmpty(entry.animation))
                 {
                     mappedName = resolveTargetAnimation != null
-                        ? resolveTargetAnimation(entry.animation)
+                        ? resolveTargetAnimation(context, entry.animation)
                         : entry.animation;
-                    if (string.IsNullOrEmpty(mappedName) || !targetHasAnimation(mappedName)) continue;
+                    if (string.IsNullOrEmpty(mappedName) || !targetHasAnimation(mappedName))
+                    {
+                        // 排队链遇到首个缺失项即截断，避免把后续排队项按错误的延迟参照接到前一项上。
+                        if (entry.part == TrackPart.Queued)
+                        {
+                            anyChanged = true;
+                            break;
+                        }
+                        continue;
+                    }
 
                     if (mappedName != entry.animation)
                     {
@@ -672,6 +863,25 @@ namespace SpriteEvo.Runtime
             Func<string, string> resolveTargetAnimation,
             bool resetPhysics)
         {
+            CopyTracksNormalized(
+                source,
+                target,
+                readBuffer,
+                resolvedBuffer,
+                resolveTargetAnimation,
+                static (resolver, name) => resolver != null ? resolver(name) : name,
+                resetPhysics);
+        }
+
+        internal static void CopyTracksNormalized<TContext>(
+            ISkeletonInstance source,
+            ISkeletonInstance target,
+            List<TrackEntry> readBuffer,
+            List<TrackEntry> resolvedBuffer,
+            TContext context,
+            Func<TContext, string, string> resolveTargetAnimation,
+            bool resetPhysics)
+        {
             ArgumentNullException.ThrowIfNull(source);
             ArgumentNullException.ThrowIfNull(target);
 
@@ -679,6 +889,7 @@ namespace SpriteEvo.Runtime
             try
             {
                 bool sameInstance = ReferenceEquals(source, target);
+                bool clearedAuxiliaryTrack = false;
                 for (int trackCursor = 0; trackCursor < tmpSourceTracks.Count; trackCursor++)
                 {
                     int track = tmpSourceTracks[trackCursor];
@@ -690,6 +901,7 @@ namespace SpriteEvo.Runtime
                         if (!sameInstance)
                         {
                             target.ClearTrack(track);
+                            clearedAuxiliaryTrack = true;
                         }
                         continue;
                     }
@@ -697,6 +909,7 @@ namespace SpriteEvo.Runtime
                     bool hasCurrent = NormalizeTrackEntries(
                         readBuffer,
                         resolvedBuffer,
+                        context,
                         resolveTargetAnimation,
                         target.HasAnimation,
                         source.TryGetAnimationDuration,
@@ -716,7 +929,14 @@ namespace SpriteEvo.Runtime
                     else if (!sameInstance)
                     {
                         target.ClearTrack(track);
+                        clearedAuxiliaryTrack = true;
                     }
+                }
+
+                // 清掉副本独有叠加轨后复位骨骼基础姿态（不抹用户附件），避免主轨未写入的骨骼残留在旧叠加姿态上。
+                if (clearedAuxiliaryTrack)
+                {
+                    (target as IAppearanceResettableInstance)?.ResetBonesToSetupPose();
                 }
             }
             finally
@@ -829,6 +1049,98 @@ namespace SpriteEvo.Runtime
             return null;
         }
 
+        // 按 (朝向槽 × 特效态 × 禁用姿势修改) 隔离并按帧保护已提交的 Waylith 延迟网格缓冲，防止同帧多次提交互相原地覆盖顶点。
+        internal sealed class SkeletonMeshCacheBank : IDisposable
+        {
+            readonly List<SkeletonMapMeshes>[] buckets = new List<SkeletonMapMeshes>[16];
+
+            public SkeletonMapMeshes Prepare(
+                int cacheSlot,
+                bool suppressPoseModifier,
+                ISkeletonInstance instance,
+                SkeletonDataAsset asset,
+                SkeletonMeshRenderOptions meshRender,
+                float maxSlotDepthSpan,
+                SkeletonRenderEffect effect)
+            {
+                int bucketIndex = (cacheSlot & 3) | (effect.Enabled ? 4 : 0) | (suppressPoseModifier ? 8 : 0);
+                List<SkeletonMapMeshes> bucket = buckets[bucketIndex] ??= new(2);
+                int currentFrame = Time.frameCount;
+                Color baseTint = meshRender.SkeletonColor ?? Color.white;
+
+                SkeletonMapMeshes selected = null;
+                for (int index = 0; index < bucket.Count; index++)
+                {
+                    SkeletonMapMeshes candidate = bucket[index];
+                    if (candidate.MatchesUploadedGeometry(instance, meshRender.SlotDepth, maxSlotDepthSpan, effect, meshRender.RenderQueue, meshRender.WriteDepth))
+                    {
+                        selected = candidate;
+                        break;
+                    }
+                }
+
+                if (selected == null)
+                {
+                    for (int index = 0; index < bucket.Count; index++)
+                    {
+                        SkeletonMapMeshes candidate = bucket[index];
+                        if (candidate.LastUsedFrame != currentFrame)
+                        {
+                            selected = candidate;
+                            break;
+                        }
+                    }
+                }
+
+                if (selected == null)
+                {
+                    selected = new SkeletonMapMeshes();
+                    bucket.Add(selected);
+                }
+
+                selected.Update(
+                    instance,
+                    asset,
+                    meshRender.SlotDepth,
+                    maxSlotDepthSpan,
+                    baseTint,
+                    effect,
+                    meshRender.RenderQueue,
+                    meshRender.WriteDepth,
+                    meshRender.DepthAlphaCutoff);
+                selected.LastUsedFrame = currentFrame;
+                return selected;
+            }
+
+            public void Dispose()
+            {
+                for (int bucketIndex = 0; bucketIndex < buckets.Length; bucketIndex++)
+                {
+                    List<SkeletonMapMeshes> bucket = buckets[bucketIndex];
+                    if (bucket == null) continue;
+
+                    for (int index = 0; index < bucket.Count; index++)
+                    {
+                        bucket[index]?.Dispose();
+                    }
+                    bucket.Clear();
+                    buckets[bucketIndex] = null;
+                }
+            }
+        }
+
+        internal SkeletonMapMeshes UpdateMeshBank(
+            SkeletonMeshCacheBank bank,
+            int cacheSlot,
+            bool suppressPoseModifier,
+            ISkeletonInstance instance,
+            SkeletonDataAsset asset,
+            float maxSlotDepthSpan,
+            SkeletonRenderEffect effect)
+        {
+            return bank.Prepare(cacheSlot, suppressPoseModifier, instance, asset, Model.MeshRender, maxSlotDepthSpan, effect);
+        }
+
         protected SkeletonMapMeshes UpdateMeshSlot(
             SkeletonMapMeshes[] normalSlots,
             ref SkeletonMapMeshes[] effectSlots,
@@ -891,23 +1203,25 @@ namespace SpriteEvo.Runtime
             }
         }
 
+        internal static string ResolvePrefixedAnimationUncached(
+            ISkeletonInstance instance,
+            FacingAnimPrefixes prefixes,
+            string animationName,
+            SkeletonFacing facing)
+        {
+            return ResolvePrefixedAnimation(instance, prefixes, animationName, facing);
+        }
+
         static string TryFindWithOtherPrefix(
             ISkeletonInstance instance,
             FacingAnimPrefixes prefixes,
             string logicalName,
             SkeletonFacing skipFacing)
         {
-            SkeletonFacing[] order =
-            [
-                SkeletonFacing.South,
-                SkeletonFacing.East,
-                SkeletonFacing.North,
-                SkeletonFacing.West
-            ];
             string skipPrefix = prefixes.GetPrefix(skipFacing);
-            for (int index = 0; index < order.Length; index++)
+            for (int index = 0; index < PrefixFallbackOrder.Length; index++)
             {
-                string prefix = prefixes.GetPrefix(order[index]);
+                string prefix = prefixes.GetPrefix(PrefixFallbackOrder[index]);
                 if (string.IsNullOrEmpty(prefix) || prefix == skipPrefix) continue;
 
                 string candidate = prefix + logicalName;
@@ -915,6 +1229,57 @@ namespace SpriteEvo.Runtime
             }
 
             return null;
+        }
+
+        internal sealed class FacingAnimationLookupCache
+        {
+            const int MaxEntriesPerFacing = 256;
+            readonly Dictionary<string, string>[] resolvedByFacing = new Dictionary<string, string>[4];
+            Dictionary<string, string> strippedByRaw;
+
+            public string StripPrefix(FacingAnimPrefixes prefixes, string rawName)
+            {
+                if (prefixes == null || !prefixes.HasAny || string.IsNullOrEmpty(rawName)) return rawName;
+
+                strippedByRaw ??= new Dictionary<string, string>(16, StringComparer.Ordinal);
+                if (strippedByRaw.TryGetValue(rawName, out string cached)) return cached;
+
+                string stripped = prefixes.StripKnownPrefix(rawName);
+                if (strippedByRaw.Count < MaxEntriesPerFacing)
+                {
+                    strippedByRaw[rawName] = stripped;
+                }
+                return stripped;
+            }
+
+            public string ResolvePrefixed(ISkeletonInstance target, FacingAnimPrefixes prefixes, string logicalName, SkeletonFacing facing)
+            {
+                if (target == null || string.IsNullOrEmpty(logicalName)) return null;
+
+                int slot = (int)facing & 3;
+                Dictionary<string, string> cache = resolvedByFacing[slot];
+                if (cache != null && cache.TryGetValue(logicalName, out string cached)) return cached;
+
+                string resolved = ResolvePrefixedAnimationUncached(target, prefixes, logicalName, facing);
+                if (!string.IsNullOrEmpty(resolved))
+                {
+                    cache ??= resolvedByFacing[slot] = new Dictionary<string, string>(16, StringComparer.Ordinal);
+                    if (cache.Count < MaxEntriesPerFacing)
+                    {
+                        cache[logicalName] = resolved;
+                    }
+                }
+                return resolved;
+            }
+
+            public void Clear()
+            {
+                strippedByRaw?.Clear();
+                for (int index = 0; index < resolvedByFacing.Length; index++)
+                {
+                    resolvedByFacing[index]?.Clear();
+                }
+            }
         }
 
         static SkeletonAnimatorBase InstantiateAnimator(SkeletonModel model)

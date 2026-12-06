@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using Verse;
 
@@ -6,15 +7,19 @@ namespace SpriteEvo.Threading
 {
     internal static class EvoTaskVerseRuntime
     {
+        const double GameTicksPerSecond = 60.0;
         const float SecondsPerGameTick = 1f / 60f;
 
+        static readonly Lock gameLoopLock = new();
+        static readonly List<EvoTaskLoop> retiredGameLoops = [];
         static EvoTaskLoop gameTickLoop;
         static EvoTaskLoop realTimeLoop;
+        static bool resettingGameLoop;
 
         internal static EvoTask DelayTicks(int ticks, CancellationToken cancellationToken)
         {
             EnsureMainThread();
-            if (Current.Game == null) return EvoTask.FromCanceled(cancellationToken);
+            if (!CanRegisterGameTickWait()) return EvoTask.FromCanceled(cancellationToken);
 
             return GetOrCreateGameTickLoop().DelayTicks(ticks, cancellationToken);
         }
@@ -22,15 +27,22 @@ namespace SpriteEvo.Threading
         internal static EvoTask DelayGameSeconds(float seconds, CancellationToken cancellationToken)
         {
             EnsureMainThread();
-            if (Current.Game == null) return EvoTask.FromCanceled(cancellationToken);
+            if (!float.IsFinite(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
+            if (!CanRegisterGameTickWait()) return EvoTask.FromCanceled(cancellationToken);
+            if (cancellationToken.IsCancellationRequested) return EvoTask.FromCanceled(cancellationToken);
+            if (seconds <= 0f) return EvoTask.CompletedTask;
 
-            return GetOrCreateGameTickLoop().Delay(seconds, cancellationToken);
+            double scaled = (double)seconds * GameTicksPerSecond;
+            long ticks = scaled >= long.MaxValue
+                ? long.MaxValue
+                : Math.Max(1L, (long)Math.Round(scaled, MidpointRounding.AwayFromZero));
+            return GetOrCreateGameTickLoop().DelayTicks(ticks, cancellationToken);
         }
 
         internal static EvoTask NextTick(CancellationToken cancellationToken)
         {
             EnsureMainThread();
-            if (Current.Game == null) return EvoTask.FromCanceled(cancellationToken);
+            if (!CanRegisterGameTickWait()) return EvoTask.FromCanceled(cancellationToken);
 
             return GetOrCreateGameTickLoop().NextTick(cancellationToken);
         }
@@ -38,7 +50,7 @@ namespace SpriteEvo.Threading
         internal static EvoTask WaitUntil(Func<bool> predicate, CancellationToken cancellationToken)
         {
             EnsureMainThread();
-            if (Current.Game == null) return EvoTask.FromCanceled(cancellationToken);
+            if (!CanRegisterGameTickWait()) return EvoTask.FromCanceled(cancellationToken);
 
             return GetOrCreateGameTickLoop().WaitUntil(predicate, cancellationToken);
         }
@@ -55,9 +67,25 @@ namespace SpriteEvo.Threading
             return GetOrCreateRealTimeLoop().NextTick(cancellationToken);
         }
 
+        internal static void BeginGameTick()
+        {
+            DrainRetiredGameLoops();
+            EvoTaskLoop loop;
+            using (gameLoopLock.EnterScope())
+            {
+                loop = gameTickLoop;
+            }
+            loop?.BeginTick();
+        }
+
         internal static void TickGame()
         {
-            EvoTaskLoop loop = gameTickLoop;
+            DrainRetiredGameLoops();
+            EvoTaskLoop loop;
+            using (gameLoopLock.EnterScope())
+            {
+                loop = gameTickLoop;
+            }
             if (loop == null || loop.PendingCount == 0) return;
 
             try
@@ -67,6 +95,26 @@ namespace SpriteEvo.Threading
             catch (Exception exception)
             {
                 Log.Error($"[SpriteEvo] Exception during EvoTask game tick loop: {exception}");
+            }
+        }
+
+        internal static void DrainGameTickMaintenance()
+        {
+            DrainRetiredGameLoops();
+            EvoTaskLoop loop;
+            using (gameLoopLock.EnterScope())
+            {
+                loop = gameTickLoop;
+            }
+            if (loop == null || loop.PendingCount == 0) return;
+
+            try
+            {
+                loop.PumpCancellations();
+            }
+            catch (Exception exception)
+            {
+                Log.Error($"[SpriteEvo] Exception while draining EvoTask game cancellations: {exception}");
             }
         }
 
@@ -88,27 +136,83 @@ namespace SpriteEvo.Threading
             }
         }
 
-        // 退出存档或切场景时主动取消并丢弃旧存档的游戏 Tick 循环，避免旧续体串入新档。
+        // ClearAllMapsAndWorld 可在异步加载线程调用：后台只停用并移入待回收队列，待主线程再安全取消并释放旧循环。
         internal static void ResetGameTick()
         {
-            EvoTaskLoop previous = gameTickLoop;
-            if (previous == null) return;
+            using (gameLoopLock.EnterScope())
+            {
+                if (gameTickLoop != null)
+                {
+                    gameTickLoop.RequestStop();
+                    retiredGameLoops.Add(gameTickLoop);
+                    gameTickLoop = null;
+                }
+            }
 
-            gameTickLoop = null;
+            if (UnityData.IsInMainThread)
+            {
+                DrainRetiredGameLoops();
+            }
+        }
+
+        static bool CanRegisterGameTickWait()
+        {
+            DrainRetiredGameLoops();
+            return !resettingGameLoop && Current.Game != null;
+        }
+
+        static void DrainRetiredGameLoops()
+        {
+            if (!UnityData.IsInMainThread || resettingGameLoop) return;
+
+            List<EvoTaskLoop> toDispose = null;
+            using (gameLoopLock.EnterScope())
+            {
+                if (retiredGameLoops.Count == 0) return;
+
+                toDispose = [.. retiredGameLoops];
+                retiredGameLoops.Clear();
+            }
+
+            resettingGameLoop = true;
             try
             {
-                previous.Dispose();
+                while (true)
+                {
+                    for (int index = 0; index < toDispose.Count; index++)
+                    {
+                        try
+                        {
+                            toDispose[index].Dispose();
+                        }
+                        catch (Exception exception)
+                        {
+                            Log.Error($"[SpriteEvo] Exception while resetting EvoTask game tick loop: {exception}");
+                        }
+                    }
+
+                    using (gameLoopLock.EnterScope())
+                    {
+                        if (retiredGameLoops.Count == 0) break;
+
+                        toDispose = [.. retiredGameLoops];
+                        retiredGameLoops.Clear();
+                    }
+                }
             }
-            catch (Exception exception)
+            finally
             {
-                Log.Error($"[SpriteEvo] Exception while resetting EvoTask game tick loop: {exception}");
+                resettingGameLoop = false;
             }
         }
 
         static EvoTaskLoop GetOrCreateGameTickLoop()
         {
-            gameTickLoop ??= new EvoTaskLoop();
-            return gameTickLoop;
+            using (gameLoopLock.EnterScope())
+            {
+                gameTickLoop ??= new EvoTaskLoop();
+                return gameTickLoop;
+            }
         }
 
         static EvoTaskLoop GetOrCreateRealTimeLoop()

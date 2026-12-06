@@ -6,6 +6,7 @@ using SpriteEvo.Runtime;
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using UnityEngine;
 using UnityStubs.Gui;
 using Verse;
@@ -21,14 +22,16 @@ namespace SpriteEvo.UI
         const string VertexShaderFileName = "SpriteEvo/SkeletonGraphic.vert.glsl";
         const string StraightFragmentFileName = "SpriteEvo/SkeletonGraphic.frag.glsl";
         const string PremultiplyFragmentFileName = "SpriteEvo/SkeletonGraphicPremultiply.frag.glsl";
-        // Brutal.ImGui 的 IdxBuffer 为 16-bit ushort（上限 65535 顶点），单次批量 PrimReserve 限制在 16384 个三角形（49152 顶点）以内。
-        const int MaxTrianglesPerChunk = 16384;
+        // Brutal.ImGui 的 IdxBuffer 为 16-bit ushort（上限 65535 顶点），单次批量 PrimReserve 限制在 49152 顶点以内。
+        const int MaxVerticesPerChunk = 49152;
 
         static readonly WaylithShader[] shaders = new WaylithShader[8];
         static readonly bool[] failedShaders = new bool[8];
         static readonly MaterialUniformBytes whiteUniforms = CreateUniforms(0f, default, false);
 
         static bool backendBridgeFailed;
+        static int reloadHooked;
+        static int shadersDirty;
         static byte[] vertexSpirv;
         static byte[] straightFragSpirv;
         static byte[] premultiplyFragSpirv;
@@ -58,9 +61,24 @@ namespace SpriteEvo.UI
             return backend.TryResolveTexture(image, out texRef);
         }
 
+        internal static void EnsureShaderReloadHook()
+        {
+            if (Interlocked.Exchange(ref reloadHooked, 1) != 0) return;
+
+            ShaderHotReloader.ShadersReloaded += HandleShadersReloaded;
+        }
+
+        static void HandleShadersReloaded()
+        {
+            Interlocked.Exchange(ref shadersDirty, 1);
+        }
+
         internal static void Warmup()
         {
             if (!UnityData.IsInMainThread) return;
+
+            EnsureShaderReloadHook();
+            FlushDirtyShadersIfNeeded();
 
             SkeletonBlendMode[] modes =
             [
@@ -76,16 +94,36 @@ namespace SpriteEvo.UI
             }
         }
 
+        internal static void ResetShaders()
+        {
+            if (!UnityData.IsInMainThread) return;
+
+            Interlocked.Exchange(ref shadersDirty, 0);
+            Array.Clear(shaders, 0, shaders.Length);
+            Array.Clear(failedShaders, 0, failedShaders.Length);
+            vertexSpirv = null;
+            straightFragSpirv = null;
+            premultiplyFragSpirv = null;
+        }
+
+        static void FlushDirtyShadersIfNeeded()
+        {
+            if (Interlocked.Exchange(ref shadersDirty, 0) != 0)
+            {
+                ResetShaders();
+            }
+        }
+
         internal static void DrawInstance(ISkeletonInstance instance, Color32 skeletonColor, in Rect guiRect, in Vector2 localOrigin, in Vector2 localScale,
             Color tint, bool clipToRect, float grayscale)
         {
-            DrawInstance<object>(instance, skeletonColor, in guiRect, in localOrigin, in localScale, tint, clipToRect, grayscale, null, null);
+            DrawInstance<object>(instance, skeletonColor, in guiRect, in localOrigin, in localScale, tint, clipToRect, grayscale, null, null, null);
         }
 
         internal static void DrawInstance<T>(ISkeletonInstance instance, Color32 skeletonColor, in Rect guiRect, in Vector2 localOrigin, in Vector2 localScale,
-            Color tint, bool clipToRect, float grayscale, T materialState, ResolveGraphicMaterial<T> resolveMaterial)
+            Color tint, bool clipToRect, float grayscale, T materialState, ResolveGraphicMaterial<T> resolveMaterial, Func<bool> isDrawValid)
         {
-            if (backendBridgeFailed) return;
+            if (backendBridgeFailed || instance == null) return;
 
             ImGuiGuiBackend backend;
             ImDrawListPtr drawList;
@@ -117,11 +155,20 @@ namespace SpriteEvo.UI
             Vector2 deviceMax = default;
             if (resolveMaterial != null)
             {
-                Vector2 corner0 = backend.GuiToDevicePoint(new Vector2(guiRect.xMin, guiRect.yMin));
-                Vector2 corner1 = backend.GuiToDevicePoint(new Vector2(guiRect.xMax, guiRect.yMax));
-                deviceMin = new Vector2(Mathf.Min(corner0.x, corner1.x), Mathf.Min(corner0.y, corner1.y));
-                deviceMax = new Vector2(Mathf.Max(corner0.x, corner1.x), Mathf.Max(corner0.y, corner1.y));
+                // 按四角极值计算设备坐标包围盒，确保 GUI.matrix 旋转或斜切后软遮罩区域仍正确。
+                Vector2 c0 = backend.GuiToDevicePoint(new Vector2(guiRect.xMin, guiRect.yMin));
+                Vector2 c1 = backend.GuiToDevicePoint(new Vector2(guiRect.xMax, guiRect.yMin));
+                Vector2 c2 = backend.GuiToDevicePoint(new Vector2(guiRect.xMin, guiRect.yMax));
+                Vector2 c3 = backend.GuiToDevicePoint(new Vector2(guiRect.xMax, guiRect.yMax));
+                deviceMin = new Vector2(
+                    Mathf.Min(Mathf.Min(c0.x, c1.x), Mathf.Min(c2.x, c3.x)),
+                    Mathf.Min(Mathf.Min(c0.y, c1.y), Mathf.Min(c2.y, c3.y)));
+                deviceMax = new Vector2(
+                    Mathf.Max(Mathf.Max(c0.x, c1.x), Mathf.Max(c2.x, c3.x)),
+                    Mathf.Max(Mathf.Max(c0.y, c1.y), Mathf.Max(c2.y, c3.y)));
             }
+
+            int expectedGeometryVersion = instance.GeometryVersion;
 
             Color baseTint = (Color)skeletonColor * instance.Color * tint;
             Color premultipliedTint = SkeletonColorMath.Premultiply(in baseTint);
@@ -190,13 +237,23 @@ namespace SpriteEvo.UI
                         }
 
                         Color32 runDark = hasDarkList ? darkColors[i0] : default;
+                        List<Color32> darkCheck = hasDarkList ? darkColors : null;
                         int runStart = offset;
-                        int runValidTriangles = 1;
-                        offset += 3;
+                        int runIndexCount = 0;
+                        int runVertexCount = 0;
 
-                        // 按相同暗色合并连续有效三角形，并受 16-bit 顶点上限分块。
-                        while (offset < usableIndices && runValidTriangles < MaxTrianglesPerChunk)
+                        // 按相同暗色合并连续有效四边形与三角形，并受 16-bit 顶点上限分块。
+                        while (offset < usableIndices)
                         {
+                            if (runVertexCount + 4 <= MaxVerticesPerChunk &&
+                                IsStandardQuadPair(indices, colors, offset, usableIndices, vertexLimit, darkCheck, runDark, out _, out _, out _, out _))
+                            {
+                                runIndexCount += 6;
+                                runVertexCount += 4;
+                                offset += 6;
+                                continue;
+                            }
+
                             int n0 = indices[offset];
                             int n1 = indices[offset + 1];
                             int n2 = indices[offset + 2];
@@ -206,18 +263,22 @@ namespace SpriteEvo.UI
                                 continue;
                             }
 
-                            if (hasDarkList)
+                            if (darkCheck != null && !SameRgb(darkCheck[n0], runDark))
                             {
-                                Color32 nextDark = darkColors[n0];
-                                if (nextDark.r != runDark.r || nextDark.g != runDark.g || nextDark.b != runDark.b)
-                                {
-                                    break;
-                                }
+                                break;
                             }
 
-                            runValidTriangles++;
+                            if (runVertexCount + 3 > MaxVerticesPerChunk)
+                            {
+                                break;
+                            }
+
+                            runIndexCount += 3;
+                            runVertexCount += 3;
                             offset += 3;
                         }
+
+                        if (runVertexCount == 0) continue;
 
                         int runEnd = offset;
                         Color32 tintedDark = SkeletonGraphicLayout.MultiplyDarkRgb(runDark, in baseTint);
@@ -251,12 +312,31 @@ namespace SpriteEvo.UI
                                     pma,
                                     tintedDark,
                                     clampedGrayscale);
-                                if (resolveMaterial(materialState, in request, out WaylithShader customShader, out MaterialUniformBytes customUniforms) &&
-                                    customShader != null)
+                                try
                                 {
-                                    drawShader = customShader;
-                                    uniforms = customUniforms;
-                                    useCustom = true;
+                                    if (resolveMaterial(materialState, in request, out WaylithShader customShader, out MaterialUniformBytes customUniforms) &&
+                                        customShader != null)
+                                    {
+                                        drawShader = customShader;
+                                        uniforms = customUniforms;
+                                        useCustom = true;
+                                    }
+                                }
+                                catch (Exception callbackException)
+                                {
+                                    // 隔离下游材质回调异常，不误判为 Waylith 桥接失效；该段回退内置着色器。
+                                    Log.ErrorOnce(
+                                        $"[SpriteEvo] Exception in ResolveGraphicMaterial callback; falling back to built-in UI shader: {callbackException}",
+                                        Gen.HashCombine(0x51a7e2, callbackException.GetType().GetHashCode()));
+                                    useCustom = false;
+                                }
+
+                                if (instance.GeometryVersion != expectedGeometryVersion ||
+                                    (isDrawValid != null && !isDrawValid()) ||
+                                    segIndex >= instance.SegmentCount ||
+                                    segment.Texture == null)
+                                {
+                                    return;
                                 }
                             }
 
@@ -306,13 +386,22 @@ namespace SpriteEvo.UI
                             activeDark = tintedDark;
                         }
 
-                        int reserveCount = runValidTriangles * 3;
-                        drawList.PrimReserve(reserveCount, reserveCount);
-                        for (int triOffset = runStart; triOffset < runEnd; triOffset += 3)
+                        drawList.PrimReserve(runIndexCount, runVertexCount);
+                        int triOffset = runStart;
+                        while (triOffset < runEnd)
                         {
+                            if (IsStandardQuadPair(indices, colors, triOffset, runEnd, vertexLimit, darkCheck, runDark, out int q0, out int q1, out int q2, out int q3))
+                            {
+                                EmitQuad(backend, drawList, positions[q0], positions[q1], positions[q2], positions[q3],
+                                    uvs[q0], uvs[q1], uvs[q2], uvs[q3], colors[q0], centerX, centerY, in localOrigin, in localScale, in segmentTint);
+                                triOffset += 6;
+                                continue;
+                            }
+
                             int t0 = indices[triOffset];
                             int t1 = indices[triOffset + 1];
                             int t2 = indices[triOffset + 2];
+                            triOffset += 3;
                             if ((uint)t0 >= vertexLimit || (uint)t1 >= vertexLimit || (uint)t2 >= vertexLimit)
                             {
                                 continue;
@@ -348,6 +437,105 @@ namespace SpriteEvo.UI
             Log.ErrorOnce($"[SpriteEvo] Waylith ImGui backend internals changed; native UI Spine rendering disabled: {exception.Message}", 0x51a7e1);
         }
 
+        static bool IsStandardQuadPair(
+            List<int> indices,
+            List<Color32> colors,
+            int offset,
+            int limitOffset,
+            uint vertexLimit,
+            List<Color32> darkColors,
+            Color32 runDark,
+            out int v0,
+            out int v1,
+            out int v2,
+            out int v3)
+        {
+            if (offset + 6 > limitOffset)
+            {
+                v0 = v1 = v2 = v3 = 0;
+                return false;
+            }
+
+            int i0 = indices[offset];
+            int i1 = indices[offset + 1];
+            int i2 = indices[offset + 2];
+            int i3 = indices[offset + 3];
+            int i4 = indices[offset + 4];
+            int i5 = indices[offset + 5];
+            if (i3 != i2 || i5 != i0 ||
+                (uint)i0 >= vertexLimit ||
+                (uint)i1 >= vertexLimit ||
+                (uint)i2 >= vertexLimit ||
+                (uint)i4 >= vertexLimit)
+            {
+                v0 = v1 = v2 = v3 = 0;
+                return false;
+            }
+
+            if (darkColors != null && (!SameRgb(darkColors[i0], runDark) || !SameRgb(darkColors[i3], runDark)))
+            {
+                v0 = v1 = v2 = v3 = 0;
+                return false;
+            }
+
+            Color32 c0 = colors[i0];
+            if (!SameRgba(c0, colors[i1]) || !SameRgba(c0, colors[i2]) || !SameRgba(c0, colors[i4]))
+            {
+                v0 = v1 = v2 = v3 = 0;
+                return false;
+            }
+
+            v0 = i0;
+            v1 = i1;
+            v2 = i2;
+            v3 = i4;
+            return true;
+        }
+
+        static bool SameRgb(Color32 a, Color32 b)
+        {
+            return a.r == b.r && a.g == b.g && a.b == b.b;
+        }
+
+        static bool SameRgba(Color32 a, Color32 b)
+        {
+            return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+        }
+
+        static void EmitQuad(
+            ImGuiGuiBackend backend,
+            ImDrawListPtr drawList,
+            Vector2 p0,
+            Vector2 p1,
+            Vector2 p2,
+            Vector2 p3,
+            Vector2 uv0,
+            Vector2 uv1,
+            Vector2 uv2,
+            Vector2 uv3,
+            Color32 quadColor,
+            float centerX,
+            float centerY,
+            in Vector2 localOrigin,
+            in Vector2 localScale,
+            in Color segmentTint)
+        {
+            Vector2 d0 = backend.GuiToDevicePoint(SkeletonGraphicLayout.LocalToGui(SkeletonGraphicLayout.SkeletonToLocal(in p0, in localOrigin, in localScale), centerX, centerY));
+            Vector2 d1 = backend.GuiToDevicePoint(SkeletonGraphicLayout.LocalToGui(SkeletonGraphicLayout.SkeletonToLocal(in p1, in localOrigin, in localScale), centerX, centerY));
+            Vector2 d2 = backend.GuiToDevicePoint(SkeletonGraphicLayout.LocalToGui(SkeletonGraphicLayout.SkeletonToLocal(in p2, in localOrigin, in localScale), centerX, centerY));
+            Vector2 d3 = backend.GuiToDevicePoint(SkeletonGraphicLayout.LocalToGui(SkeletonGraphicLayout.SkeletonToLocal(in p3, in localOrigin, in localScale), centerX, centerY));
+            float2 a = new(d0.x, d0.y);
+            float2 b = new(d1.x, d1.y);
+            float2 c = new(d2.x, d2.y);
+            float2 d = new(d3.x, d3.y);
+            float2 t0 = new(uv0.x, uv0.y);
+            float2 t1 = new(uv1.x, uv1.y);
+            float2 t2 = new(uv2.x, uv2.y);
+            float2 t3 = new(uv3.x, uv3.y);
+            Color32 tinted = SkeletonGraphicLayout.MultiplyColor(quadColor, in segmentTint);
+            drawList.PrimQuadUV(in a, in b, in c, in d, in t0, in t1, in t2, in t3, new ImColor8(tinted.r, tinted.g, tinted.b, tinted.a));
+        }
+
         static void EmitVertex(ImGuiGuiBackend backend, ImDrawListPtr drawList, Vector2 pos, Vector2 uv, Color32 vertexColor,
             float centerX, float centerY, in Vector2 localOrigin, in Vector2 localScale, in Color segmentTint)
         {
@@ -361,6 +549,9 @@ namespace SpriteEvo.UI
 
         static WaylithShader TryGetShader(SkeletonBlendMode mode, bool pma)
         {
+            EnsureShaderReloadHook();
+            FlushDirtyShadersIfNeeded();
+
             int key = ((int)mode * 2) + (pma ? 1 : 0);
             WaylithShader cached = shaders[key];
             if (cached != null) return cached;

@@ -18,11 +18,9 @@ using SpineTrackEntry = Spine38.TrackEntry;
 namespace Spine38.Waylith.Runtime;
 #endif
 
-internal partial class SkeletonRuntime : ISkeletonInstance
+internal partial class SkeletonRuntime : ISkeletonInstance, IAppearanceResettableInstance, ITrackSyncFastPathInstance, IMaxSlotOrderInstance
 {
-    static int nextInstanceId;
-
-    readonly int instanceId = Interlocked.Increment(ref nextInstanceId);
+    readonly int instanceId = SkeletonInstanceIds.Next();
     readonly SkeletonRuntimeAsset asset;
     readonly Skeleton skeleton;
     readonly AnimationState state;
@@ -52,7 +50,8 @@ internal partial class SkeletonRuntime : ISkeletonInstance
     bool poseModifierPending;
     bool lastPoseUsedModifier;
     bool geometryDirty = true;
-    bool inApplyPose;
+    int applyPoseDepth;
+    bool inPoseModifier;
     bool disposed;
 
     public string CurrentSkin => baseSkin;
@@ -149,6 +148,11 @@ internal partial class SkeletonRuntime : ISkeletonInstance
             segment.HasDarkColor);
     }
 
+    int IMaxSlotOrderInstance.GetSegmentMaxSlotOrder(int index)
+    {
+        return builder.Segments[index].MaxSlotOrder;
+    }
+
     public bool HasSkin(string skinName)
     {
         return !disposed && !string.IsNullOrEmpty(skinName) && skeleton.Data.FindSkin(skinName) != null;
@@ -208,6 +212,48 @@ internal partial class SkeletonRuntime : ISkeletonInstance
             ApplyAppearance();
         }
         return true;
+    }
+
+    void IAppearanceResettableInstance.ResetBaseSkinToDefault()
+    {
+        if (disposed) return;
+
+        string defaultSkinName = skeleton.Data.DefaultSkin?.Name;
+        if (baseSkin != defaultSkinName)
+        {
+            baseSkin = defaultSkinName;
+            ApplyAppearance();
+        }
+    }
+
+    void IAppearanceResettableInstance.ClearAttachmentOverride(string slotName)
+    {
+        if (disposed || string.IsNullOrEmpty(slotName)) return;
+
+        Slot slot = skeleton.FindSlot(slotName);
+        if (slot == null) return;
+
+        if (attachmentOverrides != null && attachmentOverrides.Remove(slot))
+        {
+            Attachment defaultAttachment = string.IsNullOrEmpty(slot.Data.AttachmentName)
+                ? null
+                : skeleton.GetAttachment(slot.Data.Index, slot.Data.AttachmentName);
+            if (!ReferenceEquals(slot.Attachment, defaultAttachment))
+            {
+                slot.Deform.Clear();
+                slot.Attachment = defaultAttachment;
+            }
+            geometryDirty = true;
+        }
+    }
+
+    void IAppearanceResettableInstance.ResetBonesToSetupPose()
+    {
+        if (disposed) return;
+
+        skeleton.SetBonesToSetupPose();
+        posePending = true;
+        geometryDirty = true;
     }
 
     public bool SetOverlaySkin(string layerKey, string skinName)
@@ -326,8 +372,10 @@ internal partial class SkeletonRuntime : ISkeletonInstance
         if (disposed || string.IsNullOrEmpty(slotName)) return false;
         Slot slot = skeleton.FindSlot(slotName);
         if (slot == null) return false;
-        builder.SetSlotTint(slot.Data.Index, colorValue);
-        geometryDirty = true;
+        if (builder.SetSlotTint(slot.Data.Index, colorValue))
+        {
+            geometryDirty = true;
+        }
         return true;
     }
 
@@ -336,8 +384,10 @@ internal partial class SkeletonRuntime : ISkeletonInstance
         if (disposed || string.IsNullOrEmpty(slotName)) return false;
         Slot slot = skeleton.FindSlot(slotName);
         if (slot == null) return false;
-        builder.ClearSlotTint(slot.Data.Index);
-        geometryDirty = true;
+        if (builder.ClearSlotTint(slot.Data.Index))
+        {
+            geometryDirty = true;
+        }
         return true;
     }
 
@@ -509,9 +559,15 @@ internal partial class SkeletonRuntime : ISkeletonInstance
         float clamped = Mathf.Clamp01(mixScale);
         if (physicsMixScale == clamped) return;
 
+        bool restoringFromZero = physicsMixScale <= 0f && clamped > 0f;
         physicsMixScale = clamped;
         if (skeleton.PhysicsConstraints.Count > 0)
         {
+            // 从 0 恢复物理混合时重置物理时钟，避免把静默期累计的骨架时间一次性注入约束。
+            if (restoringFromZero)
+            {
+                pendingPhysicsReset = true;
+            }
             posePending = true;
         }
 #endif
@@ -535,7 +591,11 @@ internal partial class SkeletonRuntime : ISkeletonInstance
         if (disposed || string.IsNullOrEmpty(boneName)) return false;
         Bone bone = skeleton.FindBone(boneName);
         if (bone == null) return false;
-        if (inApplyPose)
+        if (inPoseModifier)
+        {
+            // 姿态回调内重入查询直接读取已更新的骨骼世界变换，不重入 ApplyPose 引发栈溢出。
+        }
+        else if (applyPoseDepth > 0)
         {
 #if SPINE42
             skeleton.UpdateWorldTransform(Skeleton.Physics.Pose);
@@ -545,18 +605,12 @@ internal partial class SkeletonRuntime : ISkeletonInstance
         }
         else if (posePending)
         {
-            state.Update(0f);
+            SyncAppliedTrackCursors();
             ApplyPose(true);
         }
         else if (poseModifierPending)
         {
-            poseModifierPending = false;
-            if (poseModifier != null && !disposed)
-            {
-                InvokePoseModifier();
-                lastPoseUsedModifier = true;
-                geometryDirty = true;
-            }
+            RunDeferredPoseModifier();
         }
         if (disposed || !bone.Active) return false;
         transform = new SkeletonBoneTransform(
@@ -583,30 +637,27 @@ internal partial class SkeletonRuntime : ISkeletonInstance
     bool PrepareGeometry(int? facing, bool suppressPoseModifier)
     {
         if (disposed) return false;
-        if (suppressPoseModifier)
+        if (applyPoseDepth == 0 && !inPoseModifier)
         {
-            if (posePending || lastPoseUsedModifier)
+            if (suppressPoseModifier)
             {
-                state.Update(0f);
-                ApplyPose(false);
+                if (posePending || lastPoseUsedModifier)
+                {
+                    SyncAppliedTrackCursors();
+                    ApplyPose(false);
+                    if (disposed) return false;
+                }
+            }
+            else if (posePending)
+            {
+                SyncAppliedTrackCursors();
+                ApplyPose(true);
                 if (disposed) return false;
             }
-        }
-        else if (posePending)
-        {
-            // 设置另一条轨道后可能在同一时刻再次应用姿态。先用零秒更新各条轨道的事件游标，不重播上一帧的事件。
-            state.Update(0f);
-            ApplyPose(true);
-            if (disposed) return false;
-        }
-        else if (poseModifierPending)
-        {
-            poseModifierPending = false;
-            if (poseModifier != null && !disposed)
+            else if (poseModifierPending)
             {
-                InvokePoseModifier();
-                lastPoseUsedModifier = true;
-                geometryDirty = true;
+                RunDeferredPoseModifier();
+                if (disposed) return false;
             }
         }
         if (!geometryDirty && lastFacing == facing) return false;
@@ -617,10 +668,31 @@ internal partial class SkeletonRuntime : ISkeletonInstance
         return true;
     }
 
+    void RunDeferredPoseModifier()
+    {
+        poseModifierPending = false;
+        if (poseModifier == null || disposed || applyPoseDepth > 0 || inPoseModifier) return;
+
+        applyPoseDepth++;
+        inPoseModifier = true;
+        try
+        {
+            InvokePoseModifier();
+            lastPoseUsedModifier = true;
+            geometryDirty = true;
+        }
+        finally
+        {
+            inPoseModifier = false;
+            applyPoseDepth--;
+        }
+    }
+
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
+        GeometryVersion++;
         SkeletonControllerExtensions.CancelWaitersForController(this);
         state.Complete -= Notify_AnimationCompleted;
         state.Event -= Notify_AnimationEvent;
@@ -630,6 +702,7 @@ internal partial class SkeletonRuntime : ISkeletonInstance
         poseModifier = null;
         poseModifierPending = false;
         lastPoseUsedModifier = false;
+        pendingTrackRestores?.Clear();
         subtreePoses?.Clear();
         state.ClearTracks();
         attachmentOverrides?.Clear();
@@ -655,77 +728,118 @@ internal partial class SkeletonRuntime : ISkeletonInstance
 
     void ApplyPose(bool invokePoseModifier)
     {
-        // 回调可以开始下一条轨道；先消去本次请求，让回调设置的新请求留到下次。
+        if (applyPoseDepth > 0 || disposed)
+        {
+            posePending = true;
+            return;
+        }
+
+        // 保护范围覆盖原生解算与姿态回调全程，防止事件/姿态回调内重入求解导致栈溢出或提前清零保护标记。
         posePending = false;
         poseModifierPending = false;
-        inApplyPose = true;
+        applyPoseDepth++;
         try
         {
             state.Apply(skeleton);
-        }
-        finally
-        {
-            inApplyPose = false;
-        }
-        if (disposed) return;
-        if (attachmentOverrides != null)
-        {
-            foreach (KeyValuePair<Slot, string> entry in attachmentOverrides)
+            if (disposed) return;
+
+            if (FlushPendingTrackRestores())
             {
-                Attachment resolved = string.IsNullOrEmpty(entry.Value)
-                    ? null
-                    : skeleton.GetAttachment(entry.Key.Data.Index, entry.Value);
-                if (!ReferenceEquals(entry.Key.Attachment, resolved))
+                if (disposed) return;
+                restoringTrack = true;
+                try
                 {
-                    entry.Key.Deform.Clear();
-                    entry.Key.Attachment = resolved;
+                    state.Apply(skeleton);
+                }
+                finally
+                {
+                    restoringTrack = false;
+                }
+                if (disposed) return;
+            }
+
+            if (attachmentOverrides != null)
+            {
+                foreach (KeyValuePair<Slot, string> entry in attachmentOverrides)
+                {
+                    Attachment resolved = string.IsNullOrEmpty(entry.Value)
+                        ? null
+                        : skeleton.GetAttachment(entry.Key.Data.Index, entry.Value);
+                    if (!ReferenceEquals(entry.Key.Attachment, resolved))
+                    {
+                        entry.Key.Deform.Clear();
+                        entry.Key.Attachment = resolved;
+                    }
                 }
             }
-        }
-        if (externalAttachmentOverrides != null)
-        {
-            foreach (KeyValuePair<Slot, ExternalAttachmentEntry> entry in externalAttachmentOverrides)
+            if (externalAttachmentOverrides != null)
             {
-                if (!ReferenceEquals(entry.Key.Attachment, entry.Value.Attachment))
+                foreach (KeyValuePair<Slot, ExternalAttachmentEntry> entry in externalAttachmentOverrides)
                 {
-                    entry.Key.Deform.Clear();
-                    entry.Key.Attachment = entry.Value.Attachment;
+                    if (!ReferenceEquals(entry.Key.Attachment, entry.Value.Attachment))
+                    {
+                        entry.Key.Deform.Clear();
+                        entry.Key.Attachment = entry.Value.Attachment;
+                    }
                 }
             }
-        }
 #if SPINE42
-        UpdateWorldTransformWithPhysics();
+            UpdateWorldTransformWithPhysics();
 #else
-        skeleton.UpdateWorldTransform();
+            skeleton.UpdateWorldTransform();
 #endif
-        if (poseModifier != null && !disposed)
-        {
-            if (invokePoseModifier)
+            if (poseModifier != null && !disposed)
             {
-                InvokePoseModifier();
-                lastPoseUsedModifier = true;
+                if (invokePoseModifier)
+                {
+                    inPoseModifier = true;
+                    try
+                    {
+                        InvokePoseModifier();
+                        lastPoseUsedModifier = true;
+                    }
+                    finally
+                    {
+                        inPoseModifier = false;
+                    }
+                }
+                else
+                {
+                    lastPoseUsedModifier = false;
+                    poseModifierPending = true;
+                }
             }
             else
             {
                 lastPoseUsedModifier = false;
-                poseModifierPending = true;
             }
+            geometryDirty = true;
         }
-        else
+        finally
         {
-            lastPoseUsedModifier = false;
+            applyPoseDepth--;
         }
-        geometryDirty = true;
     }
 
 #if SPINE42
     void UpdateWorldTransformWithPhysics()
     {
-        Skeleton.Physics physicsMode = pendingPhysicsReset ? Skeleton.Physics.Reset : Skeleton.Physics.Update;
+        bool shouldReset = pendingPhysicsReset;
         pendingPhysicsReset = false;
 
         ExposedList<PhysicsConstraint> constraints = skeleton.PhysicsConstraints;
         int count = constraints.Count;
+        if (shouldReset && count > 0)
+        {
+            // 上游 PhysicsConstraint.Update 在 mix == 0 时会早退跳过 Reset；先显式重置全部约束，再按当前混合值解算。
+            PhysicsConstraint[] items = constraints.Items;
+            for (int i = 0; i < count; i++)
+            {
+                items[i].Reset();
+            }
+        }
+
+        Skeleton.Physics physicsMode = shouldReset ? Skeleton.Physics.Reset : Skeleton.Physics.Update;
         bool hasOverride = physicsWindOffset != 0f || physicsGravityOffset != 0f || physicsMixScale != 1f;
         if (count == 0 || !hasOverride)
         {
@@ -739,10 +853,10 @@ internal partial class SkeletonRuntime : ISkeletonInstance
             savedPhysicsValues = new float[required];
         }
 
-        PhysicsConstraint[] items = constraints.Items;
+        PhysicsConstraint[] constraintItems = constraints.Items;
         for (int i = 0; i < count; i++)
         {
-            PhysicsConstraint c = items[i];
+            PhysicsConstraint c = constraintItems[i];
             int offset = i * 3;
             savedPhysicsValues[offset] = c.Wind;
             savedPhysicsValues[offset + 1] = c.Gravity;
@@ -760,7 +874,7 @@ internal partial class SkeletonRuntime : ISkeletonInstance
         {
             for (int i = 0; i < count; i++)
             {
-                PhysicsConstraint c = items[i];
+                PhysicsConstraint c = constraintItems[i];
                 int offset = i * 3;
                 c.Wind = savedPhysicsValues[offset];
                 c.Gravity = savedPhysicsValues[offset + 1];

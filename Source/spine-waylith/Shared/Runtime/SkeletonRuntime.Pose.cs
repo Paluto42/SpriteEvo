@@ -454,17 +454,37 @@ internal partial class SkeletonRuntime : ISkeletonPoseContext
                 scaleX = (float)Math.Sqrt((ra * ra) + (rc * rc));
                 if (scaleX > 0.0001f)
                 {
-                    float rdet = (ra * rd) - (rb * rc);
-                    scaleY = rdet / scaleX;
-                    shearY = (float)(Math.Atan2((ra * rb) + (rc * rd), rdet) * (180.0 / Math.PI));
+                    float lenY = (float)Math.Sqrt((rb * rb) + (rd * rd));
                     rotation = (float)(Math.Atan2(rc, ra) * (180.0 / Math.PI));
+                    if (lenY > 0.0001f)
+                    {
+                        float rdet = (ra * rd) - (rb * rc);
+                        float dot = (ra * rb) + (rc * rd);
+                        if (rdet >= 0f)
+                        {
+                            scaleY = lenY;
+                            shearY = (float)(Math.Atan2(-dot, rdet) * (180.0 / Math.PI));
+                        }
+                        else
+                        {
+                            scaleY = -lenY;
+                            shearY = (float)(Math.Atan2(dot, -rdet) * (180.0 / Math.PI));
+                        }
+                    }
+                    else
+                    {
+                        scaleY = 0f;
+                        shearY = 0f;
+                    }
                 }
                 else
                 {
                     scaleX = 0f;
                     scaleY = (float)Math.Sqrt((rb * rb) + (rd * rd));
                     shearY = 0f;
-                    rotation = 90f - (float)(Math.Atan2(rd, rb) * (180.0 / Math.PI));
+                    rotation = scaleY > 0.0001f
+                        ? (float)(Math.Atan2(rd, rb) * (180.0 / Math.PI)) - 90f
+                        : 0f;
                 }
                 return;
             }

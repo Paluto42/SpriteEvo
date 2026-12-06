@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using Verse;
 
 namespace SpriteEvo.Runtime
 {
@@ -10,21 +9,11 @@ namespace SpriteEvo.Runtime
         Queued
     }
 
-    // 读写 Scribe 时才创建，动画帧中不生成这些记录。
-    public class TrackState : IExposable
+    // 读写存档或迁移轨道时才创建，普通动画帧不产生这些对象；RimWorld Scribe 实现位于 Verse/Serialization/TrackState.Scribe.cs。
+    public partial class TrackState
     {
         public int track;
         public List<TrackEntry> entries = [];
-
-        public void ExposeData()
-        {
-            Scribe_Values.Look(ref track, "track", 0, false);
-            Scribe_Collections.Look(ref entries, "entries", LookMode.Deep);
-            if ((Scribe.mode == LoadSaveMode.LoadingVars || Scribe.mode == LoadSaveMode.PostLoadInit) && entries == null)
-            {
-                entries = [];
-            }
-        }
 
         internal static List<TrackEntry> KeepPersistableEntries(List<TrackEntry> source)
         {
@@ -44,7 +33,7 @@ namespace SpriteEvo.Runtime
         }
     }
 
-    public class TrackEntry : IExposable
+    public partial class TrackEntry
     {
         public TrackPart part;
         public string animation;
@@ -89,19 +78,6 @@ namespace SpriteEvo.Runtime
                 timeScale = timeScale,
                 alpha = alpha
             };
-        }
-
-        public void ExposeData()
-        {
-            Scribe_Values.Look(ref part, "part", TrackPart.Current, false);
-            Scribe_Values.Look(ref animation, "animation", null, false);
-            Scribe_Values.Look(ref loop, "loop", false, false);
-            Scribe_Values.Look(ref trackTime, "trackTime", 0f, false);
-            Scribe_Values.Look(ref delay, "delay", 0f, false);
-            Scribe_Values.Look(ref mixDuration, "mixDuration", 0f, false);
-            Scribe_Values.Look(ref mixTime, "mixTime", 0f, false);
-            Scribe_Values.Look(ref timeScale, "timeScale", 1f, false);
-            Scribe_Values.Look(ref alpha, "alpha", 1f, false);
         }
     }
 }

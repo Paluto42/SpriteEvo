@@ -29,5 +29,9 @@ namespace SpriteEvo.Runtime
         public Dictionary<string, Color> slotColors;
         public List<TrackState> tracks;
         public SkeletonRenderEffect mapEffect;
+        public bool? variantExplicit;
+        public bool? skinExplicit;
+        public bool? animationExplicit;
+        public bool? timeScaleExplicit;
     }
 }

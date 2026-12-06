@@ -3,16 +3,20 @@ using SpriteEvo.Api;
 using SpriteEvo.Behaviors;
 using SpriteEvo.Runtime;
 using SpriteEvo.Threading;
+using System;
 using System.Collections.Generic;
+using System.Threading;
 using UnityEngine;
 using Verse;
 
 namespace SpriteEvo.Experimental
 {
     // 根据心情、疼痛、睡眠、眨眼与条件规则驱动多轨面部表情与叠加皮肤层。
-    [PublicApi("0.1.0", ApiStability.Experimental)]
+    [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
     public class FacialExpressionBehavior : SkeletonBehavior
     {
+        public const int MinManagedTrack = 1;
+        public const int MaxManagedTrack = 32;
         readonly struct TrackTarget
         {
             public readonly string Animation;
@@ -93,6 +97,10 @@ namespace SpriteEvo.Experimental
         bool hasConsciousnessRules;
         float secondsSinceThoughtRefresh;
         bool reactionPlaying;
+        int blinkGeneration;
+        int reactionGeneration;
+        CancellationTokenSource blinkCts;
+        CancellationTokenSource reactionCts;
 
         public override void OnAttach(BehaviorContext ctx)
         {
@@ -111,8 +119,14 @@ namespace SpriteEvo.Experimental
             ScanRuleCapabilities();
             secondsSinceThoughtRefresh = thoughtPollInterval;
             reactionPlaying = false;
+            blinkGeneration = 0;
+            reactionGeneration = 0;
+            blinkCts = null;
+            reactionCts = null;
 
-            if (expressionUpdatesPortrait && ctx.Controller is CompSkeletonPawn comp)
+            if (expressionUpdatesPortrait &&
+                IsValidManagedTrack(expressionTrack) &&
+                ctx.Controller is CompSkeletonPawn comp)
             {
                 comp.SetTrackUpdatesPortrait(expressionTrack, true);
             }
@@ -128,10 +142,11 @@ namespace SpriteEvo.Experimental
             }
             else
             {
-                UpdateMoodVisual(ctx, false);
+                UpdateMoodVisual(ctx, false, false);
             }
 
-            if (!string.IsNullOrEmpty(blinkAnimation) &&
+            if (IsValidManagedTrack(blinkTrack) &&
+                !string.IsNullOrEmpty(blinkAnimation) &&
                 float.IsFinite(blinkIntervalMin) && blinkIntervalMin > 0f &&
                 float.IsFinite(blinkIntervalMax))
             {
@@ -139,13 +154,22 @@ namespace SpriteEvo.Experimental
             }
         }
 
+        public override void OnDetach(BehaviorContext ctx)
+        {
+            CancelBlinkWaiter();
+            CancelReactionWaiter();
+            reactionPlaying = false;
+        }
+
         public override void OnVariantChanged(BehaviorContext ctx, string previousVariantId, string currentVariantId)
         {
             if (ctx == null || ctx.Controller == null) return;
 
-            appliedTracks?.Clear();
-            appliedSkinLayers?.Clear();
-            UpdateMoodVisual(ctx, true);
+            // 切变体时取消旧眨眼/反应等待，但不先清空已施加记录，保证新变体能清除过期项并强制重施当前项。
+            CancelBlinkWaiter();
+            CancelReactionWaiter();
+            reactionPlaying = false;
+            UpdateMoodVisual(ctx, true, true);
         }
 
         public override bool OnAction(BehaviorContext ctx, in SkeletonAction action)
@@ -154,7 +178,7 @@ namespace SpriteEvo.Experimental
 
             if (action.Id == FacialExpressionUtil.ActionBlink)
             {
-                if (!ctx.Controller.HasAnimation(blinkAnimation)) return false;
+                if (!IsValidManagedTrack(blinkTrack) || !ctx.Controller.HasAnimation(blinkAnimation)) return false;
 
                 PlayBlinkAsync(ctx).Forget();
                 return true;
@@ -162,7 +186,7 @@ namespace SpriteEvo.Experimental
 
             if (action.Id == FacialExpressionUtil.ActionShock)
             {
-                if (!ctx.Controller.HasAnimation(shockReactionAnimation)) return false;
+                if (!IsValidManagedTrack(reactionTrack) || !ctx.Controller.HasAnimation(shockReactionAnimation)) return false;
 
                 PlayReactionAsync(ctx, shockReactionAnimation).Forget();
                 return true;
@@ -170,7 +194,7 @@ namespace SpriteEvo.Experimental
 
             if (action.Id == FacialExpressionUtil.ActionReaction)
             {
-                if (!ctx.Controller.HasAnimation(action.Payload)) return false;
+                if (!IsValidManagedTrack(reactionTrack) || !ctx.Controller.HasAnimation(action.Payload)) return false;
 
                 PlayReactionAsync(ctx, action.Payload).Forget();
                 return true;
@@ -274,10 +298,10 @@ namespace SpriteEvo.Experimental
 
         void SeedRestoredTrack(ISkeletonController controller, int track)
         {
-            if (track < 0 || appliedTracks.ContainsKey(track)) return;
+            if (!IsValidExpressionTrack(track) || appliedTracks.ContainsKey(track)) return;
 
             string activeAnim = controller.GetAnimation(track);
-            if (!string.IsNullOrEmpty(activeAnim))
+            if (!string.IsNullOrEmpty(activeAnim) && IsKnownAnimationForTrack(track, activeAnim))
             {
                 appliedTracks[track] = new TrackTarget(activeAnim, controller.GetLoop(track), 0);
             }
@@ -290,7 +314,9 @@ namespace SpriteEvo.Experimental
             for (int index = 0; index < tmpOverlayLayers.Count; index++)
             {
                 OverlaySkinLayer layer = tmpOverlayLayers[index];
-                if (layer.Key == layerKey && !string.IsNullOrEmpty(layer.Skin))
+                if (layer.Key == layerKey &&
+                    !string.IsNullOrEmpty(layer.Skin) &&
+                    IsKnownSkinForLayer(layerKey, layer.Skin))
                 {
                     appliedSkinLayers[layerKey] = new SkinTarget(layer.Skin, layer.Order, 0);
                     return;
@@ -298,11 +324,61 @@ namespace SpriteEvo.Experimental
             }
         }
 
+        bool IsKnownAnimationForTrack(int track, string animationName)
+        {
+            if (track == expressionTrack &&
+                (animationName == neutralAnimation ||
+                 animationName == happyAnimation ||
+                 animationName == sadAnimation ||
+                 animationName == angryAnimation ||
+                 animationName == painAnimation ||
+                 animationName == sleepAnimation))
+            {
+                return true;
+            }
+
+            if (rules == null) return false;
+            for (int index = 0; index < rules.Count; index++)
+            {
+                FacialRule rule = rules[index];
+                if (rule == null || string.IsNullOrEmpty(rule.animation)) continue;
+
+                int ruleTrack = rule.track >= 0 ? rule.track : expressionTrack;
+                if (ruleTrack == track && rule.animation == animationName) return true;
+            }
+            return false;
+        }
+
+        bool IsKnownSkinForLayer(string layerKey, string skinName)
+        {
+            if (layerKey == skinLayerKey &&
+                (skinName == neutralSkin ||
+                 skinName == happySkin ||
+                 skinName == sadSkin ||
+                 skinName == angrySkin ||
+                 skinName == painSkin ||
+                 skinName == sleepSkin))
+            {
+                return true;
+            }
+
+            if (rules == null) return false;
+            for (int index = 0; index < rules.Count; index++)
+            {
+                FacialRule rule = rules[index];
+                if (rule == null || string.IsNullOrEmpty(rule.skin)) continue;
+
+                string ruleLayer = !string.IsNullOrEmpty(rule.skinLayerKey) ? rule.skinLayerKey : skinLayerKey;
+                if (ruleLayer == layerKey && rule.skin == skinName) return true;
+            }
+            return false;
+        }
+
         async EvoTask RunMoodLoop(BehaviorContext ctx)
         {
             while (!ctx.DetachToken.IsCancellationRequested)
             {
-                UpdateMoodVisual(ctx, false);
+                UpdateMoodVisual(ctx, false, false);
                 await ctx.Delay(moodPollInterval);
                 secondsSinceThoughtRefresh += moodPollInterval;
             }
@@ -328,48 +404,134 @@ namespace SpriteEvo.Experimental
         async EvoTask PlayBlinkAsync(BehaviorContext ctx)
         {
             ISkeletonController controller = ctx.Controller;
-            if (controller == null || string.IsNullOrEmpty(blinkAnimation)) return;
+            if (controller == null || !IsValidManagedTrack(blinkTrack) || string.IsNullOrEmpty(blinkAnimation)) return;
+
+            CancelBlinkWaiter();
+            CancellationTokenSource localCts = new();
+            blinkCts = localCts;
+            CancellationToken localToken = localCts.Token;
+            int myGeneration = ++blinkGeneration;
 
             float mix = Mathf.Max(0f, blinkMixDuration);
-            // 0 秒单帧姿态动画不会自然播完，通过显式混合入轨与延迟淡出保证闭眼可见。
-            if (controller.TryGetAnimationDuration(blinkAnimation, out float duration) && duration <= 0.0001f)
+            try
             {
-                float hold = Mathf.Max(0f, blinkHoldDuration);
-                controller.SetEmptyAnimation(blinkTrack, 0f);
-                controller.AddAnimation(blinkTrack, blinkAnimation, false, mix, mix);
-                controller.AddEmptyAnimation(blinkTrack, mix, mix + hold);
-                await ctx.Delay((mix * 2f) + hold);
-                return;
-            }
+                // 0 秒单帧姿态动画不会自然播完，通过显式混合入轨与延迟淡出保证闭眼可见。
+                if (controller.TryGetAnimationDuration(blinkAnimation, out float duration) && duration <= 0.0001f)
+                {
+                    float hold = Mathf.Max(0f, blinkHoldDuration);
+                    controller.SetEmptyAnimation(blinkTrack, 0f);
+                    controller.AddAnimation(blinkTrack, blinkAnimation, false, mix, mix);
+                    controller.AddEmptyAnimation(blinkTrack, mix, mix + hold);
+                    await ctx.Delay((mix * 2f) + hold, localToken);
+                    return;
+                }
 
-            if (!controller.SetAnimation(blinkTrack, blinkAnimation, false, mix)) return;
-            await ctx.WaitComplete(blinkTrack, blinkAnimation);
-            if (!ctx.DetachToken.IsCancellationRequested)
+                if (!controller.SetAnimation(blinkTrack, blinkAnimation, false, mix)) return;
+                string actualAnim = controller.GetAnimation(blinkTrack) ?? blinkAnimation;
+                await ctx.WaitComplete(blinkTrack, actualAnim, localToken);
+                if (!ctx.DetachToken.IsCancellationRequested &&
+                    !localToken.IsCancellationRequested &&
+                    blinkGeneration == myGeneration)
+                {
+                    controller.SetEmptyAnimation(blinkTrack, mix);
+                }
+            }
+            catch (OperationCanceledException)
             {
-                controller.SetEmptyAnimation(blinkTrack, mix);
+            }
+            finally
+            {
+                if (ReferenceEquals(blinkCts, localCts))
+                {
+                    blinkCts = null;
+                }
+                localCts.Dispose();
             }
         }
 
         async EvoTask PlayReactionAsync(BehaviorContext ctx, string animationName)
         {
+            ISkeletonController controller = ctx.Controller;
+            if (controller == null || !IsValidManagedTrack(reactionTrack) || string.IsNullOrEmpty(animationName)) return;
+
+            CancelReactionWaiter();
+            CancellationTokenSource localCts = new();
+            reactionCts = localCts;
+            CancellationToken localToken = localCts.Token;
+            int myGeneration = ++reactionGeneration;
+
             float mix = Mathf.Max(0f, trackMixDuration);
-            if (!ctx.Controller.SetAnimation(reactionTrack, animationName, false, mix)) return;
+            if (!controller.SetAnimation(reactionTrack, animationName, false, mix))
+            {
+                if (ReferenceEquals(reactionCts, localCts)) reactionCts = null;
+                localCts.Dispose();
+                return;
+            }
+
+            string actualAnim = controller.GetAnimation(reactionTrack) ?? animationName;
             reactionPlaying = true;
             try
             {
-                await ctx.WaitComplete(reactionTrack, animationName);
-                if (!ctx.DetachToken.IsCancellationRequested)
+                await ctx.WaitComplete(reactionTrack, actualAnim, localToken);
+                if (!ctx.DetachToken.IsCancellationRequested &&
+                    !localToken.IsCancellationRequested &&
+                    reactionGeneration == myGeneration)
                 {
-                    ctx.Controller.SetEmptyAnimation(reactionTrack, mix);
+                    controller.SetEmptyAnimation(reactionTrack, mix);
                 }
+            }
+            catch (OperationCanceledException)
+            {
             }
             finally
             {
-                reactionPlaying = false;
+                if (reactionGeneration == myGeneration)
+                {
+                    reactionPlaying = false;
+                }
+                if (ReferenceEquals(reactionCts, localCts))
+                {
+                    reactionCts = null;
+                }
+                localCts.Dispose();
             }
         }
 
-        void UpdateMoodVisual(BehaviorContext ctx, bool forceThoughtRefresh)
+        void CancelBlinkWaiter()
+        {
+            blinkGeneration++;
+            CancellationTokenSource current = blinkCts;
+            blinkCts = null;
+            if (current != null)
+            {
+                try
+                {
+                    current.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+        }
+
+        void CancelReactionWaiter()
+        {
+            reactionGeneration++;
+            CancellationTokenSource current = reactionCts;
+            reactionCts = null;
+            if (current != null)
+            {
+                try
+                {
+                    current.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+        }
+
+        void UpdateMoodVisual(BehaviorContext ctx, bool forceThoughtRefresh, bool forceReapply)
         {
             Pawn pawn = ctx.Pawn;
             ISkeletonController controller = ctx.Controller;
@@ -387,14 +549,16 @@ namespace SpriteEvo.Experimental
                 EvaluateRules(pawn, controller, forceThoughtRefresh);
             }
 
-            ApplyDesiredSkins(controller);
-            ApplyDesiredTracks(controller);
+            ApplyDesiredSkins(controller, forceReapply);
+            ApplyDesiredTracks(controller, forceReapply);
         }
 
         void EvaluateRules(Pawn pawn, ISkeletonController controller, bool forceThoughtRefresh)
         {
             string currentJobName = pawn.CurJobDef != null ? pawn.CurJobDef.defName : string.Empty;
-            bool isStanding = pawn.Spawned && (pawn.pather == null || !pawn.pather.Moving);
+            bool isStanding = pawn.Spawned &&
+                pawn.GetPosture() == PawnPosture.Standing &&
+                (pawn.pather == null || !pawn.pather.Moving);
             float mood = pawn.needs?.mood != null ? Mathf.Clamp01(pawn.needs.mood.CurLevelPercentage) : 0.5f;
             float pain = Mathf.Clamp01(pawn.health?.hediffSet?.PainTotal ?? 0f);
             float consciousness = hasConsciousnessRules && pawn.health?.capacities != null
@@ -429,9 +593,19 @@ namespace SpriteEvo.Experimental
             }
         }
 
+        static bool IsValidManagedTrack(int track)
+        {
+            return track >= MinManagedTrack && track <= MaxManagedTrack;
+        }
+
+        bool IsValidExpressionTrack(int track)
+        {
+            return IsValidManagedTrack(track) && track != blinkTrack && track != reactionTrack;
+        }
+
         void ConsiderTrackCandidate(ISkeletonController controller, int track, string animationName, bool loop, int priority)
         {
-            if (track < 0 || string.IsNullOrEmpty(animationName)) return;
+            if (!IsValidExpressionTrack(track) || string.IsNullOrEmpty(animationName)) return;
             if (!controller.HasAnimation(animationName)) return;
             if (desiredTracks.TryGetValue(track, out TrackTarget existing) && priority < existing.Priority) return;
 
@@ -447,7 +621,7 @@ namespace SpriteEvo.Experimental
             desiredSkinLayers[layerKey] = new SkinTarget(skinName, order, priority);
         }
 
-        void ApplyDesiredSkins(ISkeletonController controller)
+        void ApplyDesiredSkins(ISkeletonController controller, bool forceReapply)
         {
             tmpSkinKeys.Clear();
             foreach (KeyValuePair<string, SkinTarget> pair in appliedSkinLayers)
@@ -469,7 +643,8 @@ namespace SpriteEvo.Experimental
             {
                 string layerKey = desired.Key;
                 SkinTarget target = desired.Value;
-                if (appliedSkinLayers.TryGetValue(layerKey, out SkinTarget current) &&
+                if (!forceReapply &&
+                    appliedSkinLayers.TryGetValue(layerKey, out SkinTarget current) &&
                     current.Skin == target.Skin &&
                     current.Order == target.Order)
                 {
@@ -483,7 +658,7 @@ namespace SpriteEvo.Experimental
             }
         }
 
-        void ApplyDesiredTracks(ISkeletonController controller)
+        void ApplyDesiredTracks(ISkeletonController controller, bool forceReapply)
         {
             float mix = Mathf.Max(0f, trackMixDuration);
 
@@ -507,7 +682,8 @@ namespace SpriteEvo.Experimental
             {
                 int track = desired.Key;
                 TrackTarget target = desired.Value;
-                if (appliedTracks.TryGetValue(track, out TrackTarget current) &&
+                if (!forceReapply &&
+                    appliedTracks.TryGetValue(track, out TrackTarget current) &&
                     current.Animation == target.Animation &&
                     current.Loop == target.Loop)
                 {
@@ -524,9 +700,13 @@ namespace SpriteEvo.Experimental
         public override IEnumerable<string> ConfigErrors(SkeletonDefBase parentDef)
         {
             string prefix = parentDef != null ? parentDef.defName : nameof(FacialExpressionBehavior);
-            if (expressionTrack < 0) yield return $"{prefix}: expressionTrack must be >= 0.";
-            if (blinkTrack < 0) yield return $"{prefix}: blinkTrack must be >= 0.";
-            if (reactionTrack < 0) yield return $"{prefix}: reactionTrack must be >= 0.";
+            if (!IsValidManagedTrack(expressionTrack)) yield return $"{prefix}: expressionTrack must be in [{MinManagedTrack}, {MaxManagedTrack}].";
+            if (!IsValidManagedTrack(blinkTrack)) yield return $"{prefix}: blinkTrack must be in [{MinManagedTrack}, {MaxManagedTrack}].";
+            if (!IsValidManagedTrack(reactionTrack)) yield return $"{prefix}: reactionTrack must be in [{MinManagedTrack}, {MaxManagedTrack}].";
+            if (expressionTrack == blinkTrack || expressionTrack == reactionTrack || blinkTrack == reactionTrack)
+            {
+                yield return $"{prefix}: expressionTrack ({expressionTrack}), blinkTrack ({blinkTrack}) and reactionTrack ({reactionTrack}) must be distinct.";
+            }
             if (!float.IsFinite(moodPollInterval) || moodPollInterval <= 0f) yield return $"{prefix}: moodPollInterval must be > 0.";
             if (!float.IsFinite(thoughtPollInterval) || thoughtPollInterval <= 0f) yield return $"{prefix}: thoughtPollInterval must be > 0.";
             if (!float.IsFinite(trackMixDuration) || trackMixDuration < 0f) yield return $"{prefix}: trackMixDuration must be >= 0.";
@@ -542,7 +722,7 @@ namespace SpriteEvo.Experimental
                 FacialRule rule = rules[index];
                 if (rule == null) continue;
 
-                foreach (string error in rule.ConfigErrors(prefix, index))
+                foreach (string error in rule.ConfigErrors(prefix, index, blinkTrack, reactionTrack))
                 {
                     yield return error;
                 }

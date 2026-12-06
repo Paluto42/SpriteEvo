@@ -31,7 +31,16 @@ namespace SpriteEvo.Rendering
             public byte DR, DG, DB, DA; //4B
         }
 
-        // 24 字节紧凑交错布局；通过 MarkCpuStorageChanged 原地复用 Mesh.CpuStorage，避免多流拆包与底层缓冲重分配。
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        struct OutlineVertex
+        {
+            public float X, Y, Z;              //12B
+            public byte R, G, B, A;            //4B
+            public float U, V;                 //8B
+            public float MinU, MinV, MaxU, MaxV; //16B
+        }
+
+        // 24 字节紧凑交错布局；通过 MarkCpuStorageChanged 复用 Mesh.CpuStorage（底层 GPU 缓冲由 Waylith 负责轮换提交），减少托管拆包分配。
         static readonly VertexLayout CompactLayout = new(
         [
             new(VertexAttributeSemantic.Position,  VertexAttributeFormat.Float32, 3, 0, -1),
@@ -48,6 +57,29 @@ namespace SpriteEvo.Rendering
             new(VertexAttributeSemantic.TexCoord1, VertexAttributeFormat.UNorm8,  4, 0, -1)
         ]);
 
+        // 40 字节描边布局；仅在启用描边或仅描边模式时构建，TexCoord1 携带图区 UV 边界供外扩采样防渗色。
+        static readonly VertexLayout OutlineLayout = new(
+        [
+            new(VertexAttributeSemantic.Position,  VertexAttributeFormat.Float32, 3, 0, -1),
+            new(VertexAttributeSemantic.Color,     VertexAttributeFormat.UNorm8,  4, 0, -1),
+            new(VertexAttributeSemantic.TexCoord0, VertexAttributeFormat.Float32, 2, 0, -1),
+            new(VertexAttributeSemantic.TexCoord1, VertexAttributeFormat.Float32, 4, 0, -1)
+        ]);
+
+        readonly struct CachedMaterialInfo
+        {
+            public readonly Color BaseColor;
+            public readonly bool IsDepthMask;
+            public readonly bool IsOutline;
+
+            public CachedMaterialInfo(Color baseColor, bool isDepthMask, bool isOutline)
+            {
+                BaseColor = baseColor;
+                IsDepthMask = isDepthMask;
+                IsOutline = isOutline;
+            }
+        }
+
         readonly record struct MaterialCacheKey(
             bool ReverseDepthOrder,
             Color Tint,
@@ -56,37 +88,83 @@ namespace SpriteEvo.Rendering
             Shader NonNormalShader,
             bool UseFill,
             bool EnableOutline,
+            bool IsOutlineOnly,
+            int OutlineWidthBits,
             Shader OutlineShader,
             int? RenderQueue,
             bool EnableDepthMask,
             int DepthAlphaCutoffBits);
 
         readonly List<Mesh> meshes = [];
+        readonly List<Mesh> outlineMeshes = [];
         readonly List<Material> materials = [];
         readonly List<Color> materialBaseColors = [];
         readonly List<Material> outlineMaterials = [];
         readonly List<Color> outlineBaseColors = [];
         readonly List<Material> depthMaskMaterials = [];
         readonly List<Color> depthMaskBaseColors = [];
+        readonly Dictionary<Material, CachedMaterialInfo> materialInfoIndex = new(ReferenceEqualityComparer.Instance);
 
         readonly List<int> segmentOrder = [];
         readonly List<int> publishedSegmentIndices = [];
         readonly List<int> pendingIndexCounts = [];
+        readonly List<int> pendingOutlineIndexCounts = [];
 
         string cachedMeshPrefix;
         ISkeletonInstance uploadedInstance;
         int uploadedVersion = -1;
         bool uploadedReverseDepth;
         bool uploadedClampDepthSpan;
+        bool uploadedHasOutlineGeometry;
+        bool uploadedOutlineOnly;
+        int uploadedOutlineWidthBits;
         float uploadedSlotDepth;
         float uploadedMaxSlotDepthSpan;
         MaterialCacheKey uploadedMaterialKey;
         bool hasUploadedMaterialKey;
 
+        internal int LastUsedFrame = -1;
+
         public int Count { get; private set; }
         public int OutlineCount { get; private set; }
         public int DepthMaskCount { get; private set; }
         public int UploadRevision { get; private set; }
+
+        internal bool MatchesUploadedGeometry(
+            ISkeletonInstance instance,
+            float slotDepth,
+            float maxSlotDepthSpan,
+            SkeletonRenderEffect effect,
+            int? renderQueue,
+            bool writeDepth)
+        {
+            if (instance == null || !ReferenceEquals(uploadedInstance, instance) || uploadedVersion != instance.GeometryVersion)
+            {
+                return false;
+            }
+
+            ComputeGeometryPassFlags(
+                instance,
+                effect,
+                renderQueue,
+                writeDepth,
+                out bool reverseDepthOrder,
+                out bool isOutlineOnly,
+                out bool clampDepthSpan,
+                out bool needsOutlineGeometry,
+                out int outlineWidthBits,
+                out _,
+                out _,
+                out _);
+
+            return uploadedReverseDepth == reverseDepthOrder &&
+                uploadedClampDepthSpan == clampDepthSpan &&
+                uploadedHasOutlineGeometry == needsOutlineGeometry &&
+                uploadedOutlineOnly == isOutlineOnly &&
+                (!needsOutlineGeometry || uploadedOutlineWidthBits == outlineWidthBits) &&
+                BitConverter.SingleToInt32Bits(uploadedSlotDepth) == BitConverter.SingleToInt32Bits(slotDepth) &&
+                BitConverter.SingleToInt32Bits(uploadedMaxSlotDepthSpan) == BitConverter.SingleToInt32Bits(maxSlotDepthSpan);
+        }
 
         public bool MatchesCurrentGeometry()
         {
@@ -125,22 +203,34 @@ namespace SpriteEvo.Rendering
                 OutlineCount = 0;
                 DepthMaskCount = 0;
                 publishedSegmentIndices.Clear();
+                materialInfoIndex.Clear();
                 UploadRevision++;
                 return;
             }
 
-            bool reverseDepthOrder = effect.Enabled && effect.RenderOrder == SkeletonRenderOrderMode.FrontToBackDepth;
-            int effectiveRenderQueue = renderQueue ?? 2900;
-            bool useFill = !reverseDepthOrder && effect.Enabled && effect.FillPhase > 0f;
-            bool enableOutline = effect.Enabled && effect.HasOutline && effectiveRenderQueue > 2500;
+            ComputeGeometryPassFlags(
+                instance,
+                effect,
+                renderQueue,
+                writeDepth,
+                out bool reverseDepthOrder,
+                out bool isOutlineOnly,
+                out bool clampDepthSpan,
+                out bool needsOutlineGeometry,
+                out int outlineWidthBits,
+                out bool enableOutline,
+                out bool enableDepthMask,
+                out int? effectiveQueueOverride);
+            if (effectiveQueueOverride.HasValue && (!renderQueue.HasValue || effectiveQueueOverride.Value != renderQueue.Value))
+            {
+                Log.WarningOnce(
+                    $"[SpriteEvo] Multi-segment Spine asset '{asset.Source?.Id ?? "<unknown>"}' resolved to renderQueue <= 2500; promoting to transparent queue ({effectiveQueueOverride.Value}) to preserve Spine draw order in Waylith.",
+                    (asset.Source?.Id?.GetHashCode() ?? 0) ^ 0x521e2501);
+            }
+            bool useFill = !reverseDepthOrder && !isOutlineOnly && effect.Enabled && effect.FillPhase > 0f;
+            float outlineWidth = effect.Enabled ? effect.OutlineWidth : 0f;
             Shader outlineShader = enableOutline ? effect.OutlineShader : null;
-            // Waylith 仅在 renderQueue > 2500 时按提交顺序保序，避免低队列下Depth Mask/ZWrite排到颜色段之前自我裁剪。
-            bool enableDepthMask = writeDepth &&
-                effectiveRenderQueue > 2500 &&
-                !reverseDepthOrder &&
-                !(effect.Enabled && (effect.NormalStraightShader != null || effect.NormalPremultipliedShader != null));
             float clampedDepthCutoff = float.IsFinite(depthAlphaCutoff) ? Mathf.Clamp(depthAlphaCutoff, 0.001f, 0.999f) : 0.25f;
-            bool clampDepthSpan = reverseDepthOrder || enableDepthMask;
 
             MaterialCacheKey materialKey = new(
                 reverseDepthOrder,
@@ -150,8 +240,10 @@ namespace SpriteEvo.Rendering
                 effect.Enabled ? effect.NonNormalShader : null,
                 useFill,
                 enableOutline,
+                isOutlineOnly,
+                outlineWidthBits,
                 outlineShader,
-                renderQueue,
+                effectiveQueueOverride,
                 enableDepthMask,
                 BitConverter.SingleToInt32Bits(clampedDepthCutoff));
             bool geometryMatches =
@@ -159,6 +251,9 @@ namespace SpriteEvo.Rendering
                 uploadedVersion == instance.GeometryVersion &&
                 uploadedReverseDepth == reverseDepthOrder &&
                 uploadedClampDepthSpan == clampDepthSpan &&
+                uploadedHasOutlineGeometry == needsOutlineGeometry &&
+                uploadedOutlineOnly == isOutlineOnly &&
+                (!needsOutlineGeometry || uploadedOutlineWidthBits == outlineWidthBits) &&
                 BitConverter.SingleToInt32Bits(uploadedSlotDepth) == BitConverter.SingleToInt32Bits(slotDepth) &&
                 BitConverter.SingleToInt32Bits(uploadedMaxSlotDepthSpan) == BitConverter.SingleToInt32Bits(maxSlotDepthSpan);
 
@@ -175,16 +270,18 @@ namespace SpriteEvo.Rendering
                 {
                     SkeletonDrawSegment segment = instance.GetSegment(publishedSegmentIndices[outIndex]);
                     Color resolvedTint = ResolveMaterialTint(segment, tint);
-                    materials[outIndex] = asset.GetMapMaterial(segment, resolvedTint, effect, renderQueue);
+                    Material bodyMaterial = asset.GetMapMaterial(segment, resolvedTint, effect, effectiveQueueOverride);
+                    bool segTransparent = bodyMaterial != null && bodyMaterial.renderQueue > 2500;
+                    materials[outIndex] = bodyMaterial;
                     materialBaseColors[outIndex] = resolvedTint;
-                    Material outlineMat = ResolveOutlineMaterial(asset, segment, tint, outlineShader, renderQueue, enableOutline);
+                    Material outlineMat = ResolveOutlineMaterial(asset, segment, tint, outlineShader, effectiveQueueOverride, enableOutline && segTransparent);
                     outlineMaterials[outIndex] = outlineMat;
                     outlineBaseColors[outIndex] = tint;
                     if (outlineMat != null)
                     {
                         updatedOutlineCount++;
                     }
-                    Material depthMask = ResolveDepthMaskMaterial(asset, segment, tint, renderQueue, enableDepthMask, clampedDepthCutoff);
+                    Material depthMask = ResolveDepthMaskMaterial(asset, segment, tint, effectiveQueueOverride, enableDepthMask && segTransparent, clampedDepthCutoff);
                     depthMaskMaterials[outIndex] = depthMask;
                     depthMaskBaseColors[outIndex] = tint;
                     if (depthMask != null)
@@ -195,6 +292,7 @@ namespace SpriteEvo.Rendering
 
                 OutlineCount = updatedOutlineCount;
                 DepthMaskCount = updatedDepthMaskCount;
+                RebuildMaterialIndex(publishedCount);
                 uploadedMaterialKey = materialKey;
                 hasUploadedMaterialKey = true;
                 UploadRevision++;
@@ -213,11 +311,12 @@ namespace SpriteEvo.Rendering
             OutlineCount = 0;
             DepthMaskCount = 0;
             publishedSegmentIndices.Clear();
+            materialInfoIndex.Clear();
 
             int segmentCount = instance.SegmentCount;
-            if (segmentCount <= 0)
+            if (segmentCount <= 0 || (isOutlineOnly && outlineWidth <= 0f))
             {
-                CommitCacheKeys(instance, instance.GeometryVersion, reverseDepthOrder, clampDepthSpan, slotDepth, maxSlotDepthSpan, in materialKey, 0, 0, 0);
+                CommitCacheKeys(instance, instance.GeometryVersion, reverseDepthOrder, clampDepthSpan, needsOutlineGeometry, isOutlineOnly, outlineWidthBits, slotDepth, maxSlotDepthSpan, in materialKey, 0, 0, 0);
                 return;
             }
 
@@ -232,20 +331,7 @@ namespace SpriteEvo.Rendering
                     : maxSlotDepthSpan;
                 if (clampDepthSpan || depthSpanLimit > 0f)
                 {
-                    int maxSlotOrder = 0;
-                    for (int index = 0; index < segmentCount; index++)
-                    {
-                        List<int> slotOrders = instance.GetSegment(index).SlotOrders;
-                        if (slotOrders == null) continue;
-
-                        for (int v = 0; v < slotOrders.Count; v++)
-                        {
-                            if (slotOrders[v] > maxSlotOrder)
-                            {
-                                maxSlotOrder = slotOrders[v];
-                            }
-                        }
-                    }
+                    int maxSlotOrder = ResolveMaxSlotOrder(instance, segmentCount);
 
                     if (reverseDepthOrder && effectiveSlotDepth <= 0f)
                     {
@@ -259,61 +345,8 @@ namespace SpriteEvo.Rendering
 
                 BuildSegmentOrder(instance, segmentCount, reverseDepthOrder, segmentOrder);
 
-                if (segmentCount == 1)
-                {
-                    int sourceIndex = segmentOrder[0];
-                    SkeletonDrawSegment segment = instance.GetSegment(sourceIndex);
-                    if (HasCandidateTriangles(segment))
-                    {
-                        EnsureSegmentSlot(0, asset);
-                        bool reverseSegmentTris = reverseDepthOrder && segment.BlendMode == SkeletonBlendMode.Normal;
-                        CpuMeshData storage = meshes[0].EngineMesh.CpuStorage;
-                        int indexCount = WriteSegmentStorage(storage, segment, effectiveSlotDepth, reverseSegmentTris, out MeshBounds segBounds);
-                        if (indexCount > 0)
-                        {
-                            Color resolvedTint = ResolveMaterialTint(segment, tint);
-                            Material material = asset.GetMapMaterial(segment, resolvedTint, effect, renderQueue);
-                            Material outlineMat = ResolveOutlineMaterial(asset, segment, tint, outlineShader, renderQueue, enableOutline);
-                            Material depthMask = ResolveDepthMaskMaterial(asset, segment, tint, renderQueue, enableDepthMask, clampedDepthCutoff);
-                            storage.Bounds = segBounds;
-                            storage.SetSubMesh(0, new SubMesh(0, indexCount, Waylith.Graphics.Meshes.MeshTopology.Triangles, 0, segBounds));
-
-                            meshes[0].EngineMesh.MarkCpuStorageChanged();
-                            materials[0] = material;
-                            materialBaseColors[0] = resolvedTint;
-                            outlineMaterials[0] = outlineMat;
-                            outlineBaseColors[0] = tint;
-                            depthMaskMaterials[0] = depthMask;
-                            depthMaskBaseColors[0] = tint;
-                            publishedSegmentIndices.Add(sourceIndex);
-                            CommitCacheKeys(
-                                instance,
-                                instance.GeometryVersion,
-                                reverseDepthOrder,
-                                clampDepthSpan,
-                                slotDepth,
-                                maxSlotDepthSpan,
-                                in materialKey,
-                                1,
-                                outlineMat != null ? 1 : 0,
-                                depthMask != null ? 1 : 0);
-                            if (perfStart != 0)
-                            {
-                                SkeletonPerfStats.RecordMeshUpload(perfStart, 1, indexCount / 3);
-                            }
-                            return;
-                        }
-                    }
-
-                    CommitCacheKeys(instance, instance.GeometryVersion, reverseDepthOrder, clampDepthSpan, slotDepth, maxSlotDepthSpan, in materialKey, 0, 0, 0);
-                    if (perfStart != 0)
-                    {
-                        SkeletonPerfStats.RecordMeshUpload(perfStart, 0, 0);
-                    }
-                    return;
-                }
-
                 pendingIndexCounts.Clear();
+                pendingOutlineIndexCounts.Clear();
                 MeshBounds combined = MeshBounds.Empty;
                 int publishedOutlineCount = 0;
                 int publishedDepthMaskCount = 0;
@@ -324,13 +357,15 @@ namespace SpriteEvo.Rendering
                     {
                         int sourceIndex = segmentOrder[i];
                         SkeletonDrawSegment segment = instance.GetSegment(sourceIndex);
-                        if (!HasCandidateTriangles(segment)) continue;
+                        if ((isOutlineOnly && segment.BlendMode != SkeletonBlendMode.Normal) || !HasCandidateTriangles(segment)) continue;
 
                         int outIndex = pendingIndexCounts.Count;
                         EnsureSegmentSlot(outIndex, asset);
                         bool reverseSegmentTris = reverseDepthOrder && segment.BlendMode == SkeletonBlendMode.Normal;
                         CpuMeshData storage = meshes[outIndex].EngineMesh.CpuStorage;
-                        int indexCount = WriteSegmentStorage(storage, segment, effectiveSlotDepth, reverseSegmentTris, out MeshBounds segBounds);
+                        int indexCount = isOutlineOnly
+                            ? WriteOutlineStorage(storage, segment, effectiveSlotDepth, reverseSegmentTris, outlineWidth, out MeshBounds segBounds)
+                            : WriteSegmentStorage(storage, segment, effectiveSlotDepth, reverseSegmentTris, out segBounds);
                         if (indexCount <= 0) continue;
 
                         pendingIndexCounts.Add(indexCount);
@@ -339,16 +374,36 @@ namespace SpriteEvo.Rendering
                             totalUploadedTris += indexCount / 3;
                         }
                         Color resolvedTint = ResolveMaterialTint(segment, tint);
-                        materials[outIndex] = asset.GetMapMaterial(segment, resolvedTint, effect, renderQueue);
+                        Material bodyMaterial = asset.GetMapMaterial(segment, resolvedTint, effect, effectiveQueueOverride);
+                        bool segTransparent = bodyMaterial != null && bodyMaterial.renderQueue > 2500;
+                        materials[outIndex] = bodyMaterial;
                         materialBaseColors[outIndex] = resolvedTint;
-                        Material outlineMat = ResolveOutlineMaterial(asset, segment, tint, outlineShader, renderQueue, enableOutline);
+                        Material outlineMat = ResolveOutlineMaterial(asset, segment, tint, outlineShader, effectiveQueueOverride, enableOutline && segTransparent);
                         outlineMaterials[outIndex] = outlineMat;
                         outlineBaseColors[outIndex] = tint;
+                        int outlineIndexCount = 0;
                         if (outlineMat != null)
                         {
-                            publishedOutlineCount++;
+                            EnsureOutlineMeshSlot(outIndex, asset);
+                            CpuMeshData outlineStorage = outlineMeshes[outIndex].EngineMesh.CpuStorage;
+                            outlineIndexCount = WriteOutlineStorage(outlineStorage, segment, effectiveSlotDepth, reverseSegmentTris, outlineWidth, out MeshBounds outlineBounds);
+                            if (outlineIndexCount > 0)
+                            {
+                                publishedOutlineCount++;
+                                if (!outlineBounds.IsEmpty)
+                                {
+                                    combined = combined.Encapsulate(outlineBounds.MinX, outlineBounds.MinY, outlineBounds.MinZ);
+                                    combined = combined.Encapsulate(outlineBounds.MaxX, outlineBounds.MaxY, outlineBounds.MaxZ);
+                                }
+                            }
+                            else
+                            {
+                                outlineMaterials[outIndex] = null;
+                            }
                         }
-                        Material depthMask = ResolveDepthMaskMaterial(asset, segment, tint, renderQueue, enableDepthMask, clampedDepthCutoff);
+                        pendingOutlineIndexCounts.Add(outlineIndexCount);
+
+                        Material depthMask = ResolveDepthMaskMaterial(asset, segment, tint, effectiveQueueOverride, enableDepthMask && segTransparent, clampedDepthCutoff);
                         depthMaskMaterials[outIndex] = depthMask;
                         depthMaskBaseColors[outIndex] = tint;
                         if (depthMask != null)
@@ -363,7 +418,7 @@ namespace SpriteEvo.Rendering
                         }
                     }
 
-                    // Waylith 优先按子网格包围盒中心排序。共用整个骨骼的范围，深度相同时才会按原提交顺序画各段。
+                    // Waylith 透明排序优先按子网格包围盒中心深度排，单段与多段统一共用整副骨骼（含描边外扩）包围盒确保同深度保提交序。
                     int publishedCount = pendingIndexCounts.Count;
                     for (int index = 0; index < publishedCount; index++)
                     {
@@ -372,6 +427,15 @@ namespace SpriteEvo.Rendering
                         storage.Bounds = combined;
                         storage.SetSubMesh(0, new SubMesh(0, indexCount, Waylith.Graphics.Meshes.MeshTopology.Triangles, 0, combined));
                         meshes[index].EngineMesh.MarkCpuStorageChanged();
+
+                        int outlineIndexCount = pendingOutlineIndexCounts[index];
+                        if (outlineIndexCount > 0 && outlineMaterials[index] != null && index < outlineMeshes.Count && outlineMeshes[index] != null)
+                        {
+                            CpuMeshData outlineStorage = outlineMeshes[index].EngineMesh.CpuStorage;
+                            outlineStorage.Bounds = combined;
+                            outlineStorage.SetSubMesh(0, new SubMesh(0, outlineIndexCount, Waylith.Graphics.Meshes.MeshTopology.Triangles, 0, combined));
+                            outlineMeshes[index].EngineMesh.MarkCpuStorageChanged();
+                        }
                     }
 
                     CommitCacheKeys(
@@ -379,6 +443,9 @@ namespace SpriteEvo.Rendering
                         instance.GeometryVersion,
                         reverseDepthOrder,
                         clampDepthSpan,
+                        needsOutlineGeometry,
+                        isOutlineOnly,
+                        outlineWidthBits,
                         slotDepth,
                         maxSlotDepthSpan,
                         in materialKey,
@@ -393,6 +460,7 @@ namespace SpriteEvo.Rendering
                 finally
                 {
                     pendingIndexCounts.Clear();
+                    pendingOutlineIndexCounts.Clear();
                 }
             }
             finally
@@ -401,7 +469,106 @@ namespace SpriteEvo.Rendering
             }
         }
 
+        static void ComputeGeometryPassFlags(
+            ISkeletonInstance instance,
+            SkeletonRenderEffect effect,
+            int? renderQueue,
+            bool writeDepth,
+            out bool reverseDepthOrder,
+            out bool isOutlineOnly,
+            out bool clampDepthSpan,
+            out bool needsOutlineGeometry,
+            out int outlineWidthBits,
+            out bool enableOutline,
+            out bool enableDepthMask,
+            out int? effectiveQueueOverride)
+        {
+            reverseDepthOrder = effect.Enabled && effect.RenderOrder == SkeletonRenderOrderMode.FrontToBackDepth;
+            isOutlineOnly = effect.Enabled &&
+                (effect.IsOutlineOnly ||
+                    (ReferenceEquals(effect.NormalStraightShader, SkeletonShaders.OutlineOnly) &&
+                     ReferenceEquals(effect.NormalPremultipliedShader, SkeletonShaders.OutlineOnly) &&
+                     effect.NonNormalShader == null));
+            float outlineWidth = effect.Enabled ? effect.OutlineWidth : 0f;
+            outlineWidthBits = BitConverter.SingleToInt32Bits(outlineWidth);
+
+            int resolvedQueue = ResolveEffectiveRenderQueue(instance, effect, renderQueue, isOutlineOnly);
+            effectiveQueueOverride = renderQueue;
+            // Waylith 在 renderQueue <= 2500 时先按渲染管线排序再按提交序，多段混合材质必须进入透明队列才能保住 Spine 绘制顺序。
+            if (resolvedQueue <= 2500 && HasMultiSegmentOrderDependency(instance, isOutlineOnly))
+            {
+                resolvedQueue = 2501;
+                effectiveQueueOverride = 2501;
+            }
+
+            enableOutline = effect.Enabled && effect.HasOutline && !isOutlineOnly && resolvedQueue > 2500;
+            needsOutlineGeometry = enableOutline || (isOutlineOnly && outlineWidth > 0f);
+            enableDepthMask = writeDepth &&
+                resolvedQueue > 2500 &&
+                !reverseDepthOrder &&
+                !isOutlineOnly &&
+                !(effect.Enabled && (effect.NormalStraightShader != null || effect.NormalPremultipliedShader != null));
+            clampDepthSpan = reverseDepthOrder || enableDepthMask;
+        }
+
+        static int ResolveEffectiveRenderQueue(ISkeletonInstance instance, SkeletonRenderEffect effect, int? renderQueue, bool isOutlineOnly)
+        {
+            if (renderQueue.HasValue) return renderQueue.Value;
+
+            int minQueue = int.MaxValue;
+            if (effect.Enabled)
+            {
+                if (effect.NormalPremultipliedShader != null) minQueue = Math.Min(minQueue, effect.NormalPremultipliedShader.renderQueue);
+                if (effect.NormalStraightShader != null) minQueue = Math.Min(minQueue, effect.NormalStraightShader.renderQueue);
+                if (effect.NonNormalShader != null) minQueue = Math.Min(minQueue, effect.NonNormalShader.renderQueue);
+            }
+            if (minQueue != int.MaxValue) return minQueue;
+
+            Shader defaultShader = isOutlineOnly ? SkeletonShaders.OutlineOnly : SkeletonShaders.Normal;
+            if (defaultShader != null) return defaultShader.renderQueue;
+            return instance != null ? 3000 : 3000;
+        }
+
+        static bool HasMultiSegmentOrderDependency(ISkeletonInstance instance, bool isOutlineOnly)
+        {
+            if (instance == null) return false;
+            int count = instance.SegmentCount;
+            if (count <= 1) return false;
+
+            int candidateCount = 0;
+            SkeletonBlendMode firstBlend = default;
+            bool firstPma = false;
+            bool hasFirst = false;
+            for (int index = 0; index < count; index++)
+            {
+                SkeletonDrawSegment segment = instance.GetSegment(index);
+                if ((isOutlineOnly && segment.BlendMode != SkeletonBlendMode.Normal) || !HasCandidateTriangles(segment)) continue;
+
+                candidateCount++;
+                if (!hasFirst)
+                {
+                    firstBlend = segment.BlendMode;
+                    firstPma = segment.PremultipliedAlpha;
+                    hasFirst = true;
+                }
+                else if (segment.BlendMode != firstBlend || segment.PremultipliedAlpha != firstPma)
+                {
+                    return true;
+                }
+            }
+            return candidateCount > 1;
+        }
+
         public Mesh GetMesh(int index) => meshes[index];
+
+        public Mesh GetOutlineMesh(int index)
+        {
+            if (index >= 0 && index < outlineMeshes.Count && outlineMeshes[index] != null)
+            {
+                return outlineMeshes[index];
+            }
+            return meshes[index];
+        }
 
         public Material GetMaterial(int index) => materials[index];
 
@@ -420,56 +587,27 @@ namespace SpriteEvo.Rendering
 
         public bool TryGetCachedMaterialInfo(Material material, out Color baseColor, out bool isDepthMask, out bool isOutline)
         {
+            if (material != null && materialInfoIndex.TryGetValue(material, out CachedMaterialInfo info))
+            {
+                baseColor = info.BaseColor;
+                isDepthMask = info.IsDepthMask;
+                isOutline = info.IsOutline;
+                return true;
+            }
             baseColor = Color.white;
             isDepthMask = false;
             isOutline = false;
-            if (material == null) return false;
-
-            for (int index = 0; index < Count; index++)
-            {
-                if (ReferenceEquals(materials[index], material))
-                {
-                    baseColor = materialBaseColors[index];
-                    return true;
-                }
-                if (ReferenceEquals(outlineMaterials[index], material))
-                {
-                    baseColor = outlineBaseColors[index];
-                    isOutline = true;
-                    return true;
-                }
-                if (ReferenceEquals(depthMaskMaterials[index], material))
-                {
-                    baseColor = depthMaskBaseColors[index];
-                    isDepthMask = true;
-                    return true;
-                }
-            }
             return false;
         }
 
         public bool IsOutlineMaterial(Material material)
         {
-            if (material == null || OutlineCount == 0) return false;
-
-            int count = Count;
-            for (int index = 0; index < count; index++)
-            {
-                if (ReferenceEquals(outlineMaterials[index], material)) return true;
-            }
-            return false;
+            return material != null && OutlineCount > 0 && materialInfoIndex.TryGetValue(material, out CachedMaterialInfo info) && info.IsOutline;
         }
 
         public bool IsDepthMaskMaterial(Material material)
         {
-            if (material == null || DepthMaskCount == 0) return false;
-
-            int count = Count;
-            for (int index = 0; index < count; index++)
-            {
-                if (ReferenceEquals(depthMaskMaterials[index], material)) return true;
-            }
-            return false;
+            return material != null && DepthMaskCount > 0 && materialInfoIndex.TryGetValue(material, out CachedMaterialInfo info) && info.IsDepthMask;
         }
 
         public void Dispose()
@@ -482,14 +620,24 @@ namespace SpriteEvo.Rendering
                     UnityEngine.Object.Destroy(mesh);
                 }
             }
+            for (int index = 0; index < outlineMeshes.Count; index++)
+            {
+                Mesh mesh = outlineMeshes[index];
+                if (mesh != null)
+                {
+                    UnityEngine.Object.Destroy(mesh);
+                }
+            }
 
             meshes.Clear();
+            outlineMeshes.Clear();
             materials.Clear();
             materialBaseColors.Clear();
             outlineMaterials.Clear();
             outlineBaseColors.Clear();
             depthMaskMaterials.Clear();
             depthMaskBaseColors.Clear();
+            materialInfoIndex.Clear();
             segmentOrder.Clear();
             publishedSegmentIndices.Clear();
             pendingIndexCounts.Clear();
@@ -499,6 +647,9 @@ namespace SpriteEvo.Rendering
             DepthMaskCount = 0;
             uploadedInstance = null;
             uploadedVersion = -1;
+            uploadedHasOutlineGeometry = false;
+            uploadedOutlineOnly = false;
+            uploadedOutlineWidthBits = 0;
             hasUploadedMaterialKey = false;
             UploadRevision++;
         }
@@ -508,6 +659,9 @@ namespace SpriteEvo.Rendering
             int geometryVersion,
             bool reverseDepthOrder,
             bool clampDepthSpan,
+            bool hasOutlineGeometry,
+            bool isOutlineOnly,
+            int outlineWidthBits,
             float slotDepth,
             float maxSlotDepthSpan,
             in MaterialCacheKey materialKey,
@@ -518,15 +672,57 @@ namespace SpriteEvo.Rendering
             Count = publishedCount;
             OutlineCount = publishedOutlineCount;
             DepthMaskCount = publishedDepthMaskCount;
+            RebuildMaterialIndex(publishedCount);
             uploadedInstance = instance;
             uploadedVersion = geometryVersion;
             uploadedReverseDepth = reverseDepthOrder;
             uploadedClampDepthSpan = clampDepthSpan;
+            uploadedHasOutlineGeometry = hasOutlineGeometry;
+            uploadedOutlineOnly = isOutlineOnly;
+            uploadedOutlineWidthBits = outlineWidthBits;
             uploadedSlotDepth = slotDepth;
             uploadedMaxSlotDepthSpan = maxSlotDepthSpan;
             uploadedMaterialKey = materialKey;
             hasUploadedMaterialKey = true;
             UploadRevision++;
+        }
+
+        void RebuildMaterialIndex(int publishedCount)
+        {
+            materialInfoIndex.Clear();
+            for (int index = 0; index < publishedCount; index++)
+            {
+                Material mat = materials[index];
+                if (mat != null)
+                {
+                    materialInfoIndex[mat] = new CachedMaterialInfo(materialBaseColors[index], false, false);
+                }
+                Material outlineMat = outlineMaterials[index];
+                if (outlineMat != null)
+                {
+                    materialInfoIndex[outlineMat] = new CachedMaterialInfo(outlineBaseColors[index], false, true);
+                }
+                Material depthMask = depthMaskMaterials[index];
+                if (depthMask != null)
+                {
+                    materialInfoIndex[depthMask] = new CachedMaterialInfo(depthMaskBaseColors[index], true, false);
+                }
+            }
+        }
+
+        void EnsureOutlineMeshSlot(int index, SkeletonDataAsset asset)
+        {
+            cachedMeshPrefix ??= !string.IsNullOrEmpty(asset?.Source?.SkeletonFile)
+                ? System.IO.Path.GetFileNameWithoutExtension(asset.Source.SkeletonFile)
+                : "Skeleton";
+
+            while (outlineMeshes.Count <= index)
+            {
+                int slotIndex = outlineMeshes.Count;
+                Mesh mesh = new() { name = cachedMeshPrefix + "_Outline_" + slotIndex };
+                mesh.MarkDynamic();
+                outlineMeshes.Add(mesh);
+            }
         }
 
         void EnsureSegmentSlot(int index, SkeletonDataAsset asset)
@@ -596,6 +792,172 @@ namespace SpriteEvo.Rendering
         static Color ResolveMaterialTint(SkeletonDrawSegment segment, Color tint)
         {
             return segment.PremultipliedAlpha ? SkeletonColorMath.Premultiply(in tint) : tint;
+        }
+
+        static int WriteOutlineStorage(
+            CpuMeshData cpuData,
+            SkeletonDrawSegment segment,
+            float slotDepth,
+            bool reverseTriangles,
+            float outlineWidthPixels,
+            out MeshBounds segmentBounds)
+        {
+            ReadOnlySpan<Vector2> positions = CollectionsMarshal.AsSpan(segment.Positions);
+            ReadOnlySpan<Vector2> uvs = CollectionsMarshal.AsSpan(segment.UVs);
+            ReadOnlySpan<Color32> colors = CollectionsMarshal.AsSpan(segment.Colors);
+            ReadOnlySpan<int> slotOrders = CollectionsMarshal.AsSpan(segment.SlotOrders);
+            ReadOnlySpan<int> indices = CollectionsMarshal.AsSpan(segment.Indices);
+
+            int vertexCount = positions.Length;
+            int usableCount = indices.Length - (indices.Length % 3);
+            if (vertexCount == 0 || usableCount <= 0)
+            {
+                segmentBounds = MeshBounds.Empty;
+                return 0;
+            }
+
+            MeshIndexFormat indexFormat = vertexCount > ushort.MaxValue + 1
+                ? MeshIndexFormat.UInt32
+                : MeshIndexFormat.UInt16;
+            cpuData.SetIndexBufferParams(usableCount, indexFormat);
+            int validIndexCount = indexFormat == MeshIndexFormat.UInt16
+                ? WriteValidatedIndices(indices[..usableCount], cpuData.GetIndexBuffer().AsSpan<ushort>(), vertexCount, reverseTriangles)
+                : WriteValidatedIndices(indices[..usableCount], cpuData.GetIndexBuffer().AsSpan<int>(), vertexCount, reverseTriangles);
+            if (validIndexCount == 0)
+            {
+                segmentBounds = MeshBounds.Empty;
+                return 0;
+            }
+            if (validIndexCount < usableCount)
+            {
+                cpuData.SetIndexBufferParams(validIndexCount, indexFormat);
+            }
+
+            cpuData.SetVertexLayout(OutlineLayout, vertexCount);
+            Span<OutlineVertex> dstVertices = cpuData.GetVertexStream(0).AsSpan<OutlineVertex>();
+            for (int v = 0; v < vertexCount; v++)
+            {
+                Vector2 xy = positions[v];
+                Vector2 uv = uvs[v];
+                Color32 color = colors[v];
+                dstVertices[v] = new OutlineVertex
+                {
+                    X = xy.x,
+                    Y = slotDepth * slotOrders[v],
+                    Z = xy.y,
+                    R = color.r,
+                    G = color.g,
+                    B = color.b,
+                    A = color.a,
+                    U = uv.x,
+                    V = uv.y,
+                    MinU = 0f,
+                    MinV = 0f,
+                    MaxU = 1f,
+                    MaxV = 1f
+                };
+            }
+
+            float texWidth = segment.Texture != null && segment.Texture.width > 0 ? segment.Texture.width : 1f;
+            float texHeight = segment.Texture != null && segment.Texture.height > 0 ? segment.Texture.height : 1f;
+            float clampedWidth = float.IsFinite(outlineWidthPixels) ? Mathf.Clamp(outlineWidthPixels, 0f, 16f) : 0f;
+
+            // 按同槽位附件范围计算图区 UV 边界，并对紧裁四边形沿两轴按描边像素外扩，使紧裁图可绘出外侧轮廓且不跨图区渗色。
+            int runStart = 0;
+            while (runStart < vertexCount)
+            {
+                int order = slotOrders[runStart];
+                int runEnd = runStart + 1;
+                while (runEnd < vertexCount && slotOrders[runEnd] == order)
+                {
+                    runEnd++;
+                }
+
+                float minU = float.PositiveInfinity;
+                float minV = float.PositiveInfinity;
+                float maxU = float.NegativeInfinity;
+                float maxV = float.NegativeInfinity;
+                for (int v = runStart; v < runEnd; v++)
+                {
+                    Vector2 uv = uvs[v];
+                    if (uv.x < minU) minU = uv.x;
+                    if (uv.x > maxU) maxU = uv.x;
+                    if (uv.y < minV) minV = uv.y;
+                    if (uv.y > maxV) maxV = uv.y;
+                }
+
+                for (int v = runStart; v < runEnd; v++)
+                {
+                    dstVertices[v].MinU = minU;
+                    dstVertices[v].MinV = minV;
+                    dstVertices[v].MaxU = maxU;
+                    dstVertices[v].MaxV = maxV;
+                }
+
+                if (clampedWidth > 0f && runEnd - runStart == 4)
+                {
+                    Vector2 p0 = positions[runStart];
+                    Vector2 p1 = positions[runStart + 1];
+                    Vector2 p2 = positions[runStart + 2];
+                    Vector2 p3 = positions[runStart + 3];
+                    Vector2 uv0 = uvs[runStart];
+                    Vector2 uv1 = uvs[runStart + 1];
+                    Vector2 uv2 = uvs[runStart + 2];
+                    Vector2 uv3 = uvs[runStart + 3];
+
+                    Vector2 dpA = p1 - p0;
+                    Vector2 dpB = p3 - p0;
+                    Vector2 duvA = uv1 - uv0;
+                    Vector2 duvB = uv3 - uv0;
+                    float lenTexA = (float)Math.Sqrt((duvA.x * texWidth * duvA.x * texWidth) + (duvA.y * texHeight * duvA.y * texHeight));
+                    float lenTexB = (float)Math.Sqrt((duvB.x * texWidth * duvB.x * texWidth) + (duvB.y * texHeight * duvB.y * texHeight));
+                    if (lenTexA > 0.5f && lenTexB > 0.5f)
+                    {
+                        float fracA = Math.Min(clampedWidth / lenTexA, 2f);
+                        float fracB = Math.Min(clampedWidth / lenTexB, 2f);
+                        Vector2 expPosA = dpA * fracA;
+                        Vector2 expPosB = dpB * fracB;
+                        Vector2 expUvA = duvA * fracA;
+                        Vector2 expUvB = duvB * fracB;
+
+                        ApplyExpandedCorner(ref dstVertices[runStart], p0 - expPosA - expPosB, uv0 - expUvA - expUvB);
+                        ApplyExpandedCorner(ref dstVertices[runStart + 1], p1 + expPosA - expPosB, uv1 + expUvA - expUvB);
+                        ApplyExpandedCorner(ref dstVertices[runStart + 2], p2 + expPosA + expPosB, uv2 + expUvA + expUvB);
+                        ApplyExpandedCorner(ref dstVertices[runStart + 3], p3 - expPosA + expPosB, uv3 - expUvA + expUvB);
+                    }
+                }
+
+                runStart = runEnd;
+            }
+
+            float minX = float.PositiveInfinity;
+            float minY = float.PositiveInfinity;
+            float minZ = float.PositiveInfinity;
+            float maxX = float.NegativeInfinity;
+            float maxY = float.NegativeInfinity;
+            float maxZ = float.NegativeInfinity;
+            for (int v = 0; v < vertexCount; v++)
+            {
+                ref readonly OutlineVertex vert = ref dstVertices[v];
+                if (vert.X < minX) minX = vert.X;
+                if (vert.X > maxX) maxX = vert.X;
+                if (vert.Y < minY) minY = vert.Y;
+                if (vert.Y > maxY) maxY = vert.Y;
+                if (vert.Z < minZ) minZ = vert.Z;
+                if (vert.Z > maxZ) maxZ = vert.Z;
+            }
+
+            segmentBounds = new MeshBounds(minX, minY, minZ, maxX, maxY, maxZ);
+            cpuData.SetSubMeshCount(1);
+            return validIndexCount;
+        }
+
+        static void ApplyExpandedCorner(ref OutlineVertex vertex, Vector2 pos, Vector2 uv)
+        {
+            vertex.X = pos.x;
+            vertex.Z = pos.y;
+            vertex.U = uv.x;
+            vertex.V = uv.y;
         }
 
         static int WriteSegmentStorage(CpuMeshData cpuData, SkeletonDrawSegment segment, float slotDepth, bool reverseTriangles, out MeshBounds segmentBounds)
@@ -734,6 +1096,38 @@ namespace SpriteEvo.Rendering
                 output[destination++] = T.CreateTruncating(c);
             }
             return destination;
+        }
+
+        static int ResolveMaxSlotOrder(ISkeletonInstance instance, int segmentCount)
+        {
+            int maxSlotOrder = 0;
+            if (instance is IMaxSlotOrderInstance fast)
+            {
+                for (int index = 0; index < segmentCount; index++)
+                {
+                    int segMax = fast.GetSegmentMaxSlotOrder(index);
+                    if (segMax > maxSlotOrder)
+                    {
+                        maxSlotOrder = segMax;
+                    }
+                }
+                return maxSlotOrder;
+            }
+
+            for (int index = 0; index < segmentCount; index++)
+            {
+                List<int> slotOrders = instance.GetSegment(index).SlotOrders;
+                if (slotOrders == null) continue;
+
+                for (int v = 0; v < slotOrders.Count; v++)
+                {
+                    if (slotOrders[v] > maxSlotOrder)
+                    {
+                        maxSlotOrder = slotOrders[v];
+                    }
+                }
+            }
+            return maxSlotOrder;
         }
 
         static void BuildSegmentOrder(ISkeletonInstance instance, int count, bool reverseDepthOrder, List<int> order)

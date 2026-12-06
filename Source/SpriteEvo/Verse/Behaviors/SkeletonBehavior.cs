@@ -1,7 +1,9 @@
 using SpriteEvo.Runtime;
 using SpriteEvo.Threading;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Threading;
 using Verse;
 
@@ -9,6 +11,14 @@ namespace SpriteEvo.Behaviors
 {
     public abstract class SkeletonBehavior
     {
+        static readonly MethodInfo baseOnGameTickMethod = typeof(SkeletonBehavior).GetMethod(
+            nameof(OnGameTick),
+            BindingFlags.Instance | BindingFlags.Public,
+            null,
+            [typeof(BehaviorContext)],
+            null);
+        static readonly ConcurrentDictionary<Type, bool> gameTickOverrideCache = new();
+
         BehaviorTaskHost taskHost;
         bool isDetached;
         bool attached;
@@ -36,7 +46,13 @@ namespace SpriteEvo.Behaviors
         {
         }
 
+        /// <summary>随宿主视觉更新步进触发（地图宿主按 PostTickVisuals 帧聚合步进，特效按 Mote.TimeInterval 步进，UI 按渲染帧步进）；ctx.NextTick / ctx.Delay 跟随本节奏。</summary>
         public virtual void OnTick(BehaviorContext ctx, float deltaSeconds)
+        {
+        }
+
+        /// <summary>每个游戏逻辑 Tick 末尾触发（仅对已落地且未挂起/未销毁的地图宿主且子类覆写时调度，严格按 1:1 游戏逻辑 Tick 执行，与 EvoTaskVerse 一致；UI 视图不触发，未覆写零额外开销）。</summary>
+        public virtual void OnGameTick(BehaviorContext ctx)
         {
         }
 
@@ -71,6 +87,26 @@ namespace SpriteEvo.Behaviors
         }
 
         internal bool IsDetached => isDetached;
+
+        internal bool OverridesGameTick
+        {
+            get
+            {
+                Type type = GetType();
+                if (type == typeof(SkeletonBehavior)) return false;
+
+                return gameTickOverrideCache.GetOrAdd(type, static behaviorType =>
+                {
+                    MethodInfo method = behaviorType.GetMethod(
+                        nameof(OnGameTick),
+                        BindingFlags.Instance | BindingFlags.Public,
+                        null,
+                        [typeof(BehaviorContext)],
+                        null);
+                    return method != null && method.GetBaseDefinition() == baseOnGameTickMethod && method.DeclaringType != typeof(SkeletonBehavior);
+                });
+            }
+        }
 
         internal BehaviorTaskHost TaskHost => taskHost;
 

@@ -123,7 +123,7 @@ namespace SpriteEvo
             CompSkeletonBase hostComp = target.GetSkeletonCompBase(lookupChannel);
             if (hostComp != null && !ReferenceEquals(hostComp, excludedComp) && hostComp.ActiveSkeletonDef != null)
             {
-                hostFlip = hostComp.GetEffectiveFlipX(target.Rotation);
+                hostFlip = hostComp.ResolveAnchorFlipX();
                 if (!string.IsNullOrEmpty(boneName) && hostComp.TryGetBoneWorldPosition(boneName, out Vector3 boneWorld))
                 {
                     anchor = boneWorld;
@@ -151,7 +151,12 @@ namespace SpriteEvo
                 block.SetColor(FillColorPropertyId, effect.FillColor);
                 block.SetFloat(FillPhasePropertyId, effect.FillPhase);
             }
-            if (effect.HasOutline || effect.OutlineWidth > 0f)
+            bool applyOutline = effect.HasOutline ||
+                effect.IsOutlineOnly ||
+                effect.OutlineWidth > 0f ||
+                ReferenceEquals(material.shader, SkeletonShaders.Outline) ||
+                ReferenceEquals(material.shader, SkeletonShaders.OutlineOnly);
+            if (applyOutline)
             {
                 block.SetColor(OutlineColorPropertyId, effect.OutlineColor);
                 block.SetFloat(OutlineWidthPropertyId, effect.OutlineWidth);
