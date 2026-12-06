@@ -128,13 +128,13 @@ namespace SpriteEvo
             if (hasExplicitSkeleton && hasExplicitAtlas)
             {
                 string skeletonOnlyMatch = null;
+                string skeletonOnlyFile = null;
                 for (int index = 0; index < folderCount; index++)
                 {
                     string folder = hasLoadFolders ? loadFolders[index] : modContentPack.RootDir;
                     if (string.IsNullOrWhiteSpace(folder)) continue;
                     if (!AssetPathResolver.TryResolve(folder, assetFolder, out string resolvedAssetDir, out _)) continue;
-                    if (!AssetPathResolver.TryResolve(resolvedAssetDir, skeletonFile, out string resolvedSkeleton, out _) ||
-                        !File.Exists(resolvedSkeleton))
+                    if (!TryResolveExplicitSkeletonFile(resolvedAssetDir, skeletonFile, out string matchedSkeletonRel, out _, out _))
                     {
                         continue;
                     }
@@ -143,13 +143,22 @@ namespace SpriteEvo
                         File.Exists(resolvedAtlas))
                     {
                         rootDir = folder;
+                        resolvedSkeletonFile = matchedSkeletonRel;
                         return;
                     }
 
-                    skeletonOnlyMatch ??= folder;
+                    if (skeletonOnlyMatch == null)
+                    {
+                        skeletonOnlyMatch = folder;
+                        skeletonOnlyFile = matchedSkeletonRel;
+                    }
                 }
 
-                if (skeletonOnlyMatch != null) rootDir = skeletonOnlyMatch;
+                if (skeletonOnlyMatch != null)
+                {
+                    rootDir = skeletonOnlyMatch;
+                    resolvedSkeletonFile = skeletonOnlyFile;
+                }
                 return;
             }
 
@@ -200,14 +209,17 @@ namespace SpriteEvo
 
             if (hasExplicitSkeleton)
             {
-                if (!AssetPathResolver.TryResolve(resolvedAssetDir, skeletonFile, out string skelFullPath, out string skelPathError))
+                if (!TryResolveExplicitSkeletonFile(resolvedAssetDir, skeletonFile, out string matchedSkeletonRel, out string skelFullPath, out string skelPathError))
                 {
-                    error = $"{defName}: skeletonFile '{skeletonFile}' must stay inside assetFolder '{assetFolder}': {skelPathError}";
-                    hasAnyCandidate = true;
+                    if (skelPathError != null)
+                    {
+                        error = $"{defName}: skeletonFile '{skeletonFile}' must stay inside assetFolder '{assetFolder}': {skelPathError}";
+                        hasAnyCandidate = true;
+                    }
                     return false;
                 }
-                if (!File.Exists(skelFullPath)) return false;
 
+                foundSkeleton = matchedSkeletonRel;
                 hasAnyCandidate = true;
                 string searchDir = Path.GetDirectoryName(skelFullPath) ?? resolvedAssetDir;
                 string targetStem = prefix ?? (TryStripSkeletonSuffix(Path.GetFileName(skelFullPath), out string skelStem, out _) ? skelStem : Path.GetFileNameWithoutExtension(skelFullPath));
@@ -482,6 +494,33 @@ namespace SpriteEvo
             return result;
         }
 
+        static bool TryResolveExplicitSkeletonFile(
+            string resolvedAssetDir,
+            string configuredSkeleton,
+            out string resolvedRelative,
+            out string fullPath,
+            out string pathError)
+        {
+            resolvedRelative = configuredSkeleton;
+            if (!AssetPathResolver.TryResolve(resolvedAssetDir, configuredSkeleton, out fullPath, out pathError))
+            {
+                return false;
+            }
+            if (File.Exists(fullPath)) return true;
+
+            if (!configuredSkeleton.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+            {
+                string gzRelative = configuredSkeleton + ".gz";
+                if (AssetPathResolver.TryResolve(resolvedAssetDir, gzRelative, out string gzFullPath, out _) && File.Exists(gzFullPath))
+                {
+                    resolvedRelative = gzRelative;
+                    fullPath = gzFullPath;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         static bool TryStripSkeletonSuffix(string fileName, out string stem, out bool isBinary)
         {
             if (string.IsNullOrEmpty(fileName))
@@ -489,6 +528,11 @@ namespace SpriteEvo
                 stem = null;
                 isBinary = false;
                 return false;
+            }
+
+            if (TryStripSuffix(fileName, ".gz", out string uncompressed))
+            {
+                fileName = uncompressed;
             }
 
             if (TryStripSuffix(fileName, ".skel.bytes", out stem) || TryStripSuffix(fileName, ".skel", out stem))

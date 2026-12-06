@@ -12,6 +12,8 @@
   <PropertyGroup Condition="'$(Configuration)' == 'Release'">
     <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
     <PathMap>$(MSBuildThisFileDirectory)=/src/</PathMap>
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
   </PropertyGroup>
   <Import Project="Local.Build.props" Condition="Exists('$(MSBuildThisFileDirectory)Local.Build.props')" />
 </Project>

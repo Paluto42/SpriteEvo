@@ -1,5 +1,3 @@
-using Spine38.Waylith.Runtime;
-using Spine42.Waylith.Runtime;
 using SpriteEvo.Assets;
 using SpriteEvo.Runtime;
 using System;
@@ -9,7 +7,7 @@ namespace SpriteEvo
 {
     internal static class EvoRuntime
     {
-        static readonly SpineRuntimeAdapterRegistry adapterRegistry = CreateAdapterRegistry();
+        static readonly SpineRuntimeAdapterRegistry adapterRegistry = new();
 
         static readonly AssetPool assetPool = new();
         internal static AssetLoadService Assets { get; } = new AssetLoadService(assetPool, adapterRegistry);
@@ -31,14 +29,6 @@ namespace SpriteEvo
         internal static bool HasRuntimeAdapter(SpineRuntimeVersion version)
         {
             return adapterRegistry.TryGet(version, out _);
-        }
-
-        static SpineRuntimeAdapterRegistry CreateAdapterRegistry()
-        {
-            SpineRuntimeAdapterRegistry registry = new();
-            registry.Register(new Spine38RuntimeAdapter());
-            registry.Register(new Spine42RuntimeAdapter());
-            return registry;
         }
     }
 }

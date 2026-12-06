@@ -52,8 +52,6 @@ jobs:
       - name: Verify Release assemblies
         run: |
           for dll in \
-            SpriteEvo.Base.dll \
-            SpriteEvo.Core.dll \
             SpriteEvo.dll \
             SpriteEvo.Experimental.dll \
             Spine38.dll \
@@ -62,3 +60,5 @@ jobs:
             Spine42.Waylith.dll; do
             test -f "Main/1.7/Assemblies/$dll" || { echo "Missing $dll"; exit 1; }
           done
+          pdb_count=$(find Main/1.7/Assemblies -maxdepth 1 -type f -name '*.pdb' | wc -l | tr -d '[:space:]')
+          test "$pdb_count" -eq 0 || { echo "Unexpected PDB files in Main/1.7/Assemblies"; exit 1; }

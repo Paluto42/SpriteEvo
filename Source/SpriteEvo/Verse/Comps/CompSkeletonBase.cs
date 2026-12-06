@@ -593,6 +593,11 @@ namespace SpriteEvo
             return state.TryGetAnimationDuration(animationName, out duration);
         }
 
+        public bool TryGetEventTime(string animationName, string eventName, out float time)
+        {
+            return state.TryGetEventTime(animationName, eventName, out time);
+        }
+
         public bool SetTrackTimeScale(int track, float timeScale)
         {
             if (!state.SetTrackTimeScale(track, timeScale)) return false;

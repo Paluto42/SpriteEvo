@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <SpriteEvoPublish>true</SpriteEvoPublish>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Krafs.Rimworld.Ref" PrivateAssets="all" ExcludeAssets="runtime" />
+    <ProjectReference Include="../../spine/Spine38/Spine38.csproj" Private="false" />
+    <ProjectReference Include="../../SpriteEvo/SpriteEvo.csproj" Private="false" />
+    <Compile Include="../Shared/**/*.cs" LinkBase="Shared" />
+  </ItemGroup>
+</Project>

@@ -2,9 +2,9 @@
 
 ## Spine 3.8 Runtime (`spine-csharp`)
 
-`Source/Spine38`（对应发布程序集 `1.7/Assemblies/Spine38.dll`）包含 Esoteric Software LLC 的 Spine 3.8 Runtime（`spine-csharp`），保留其独立许可，并非 CC BY-NC-SA 4.0。为与 Spine 4.2 同进程共存，已将其 C# 命名空间调整为 `Spine38`；其 `AssemblyInfo.cs` 中的 2016 年份为上游文件原样保留。
+`Source/spine/Spine38`（对应发布程序集 `1.7/Assemblies/Spine38.dll`）包含 Esoteric Software LLC 的 Spine 3.8 Runtime（`spine-csharp`），保留其独立许可，并非 CC BY-NC-SA 4.0。为与 Spine 4.2 同进程共存，已将其 C# 命名空间调整为 `Spine38`；其 `AssemblyInfo.cs` 中的 2016 年份为上游文件原样保留。
 
-`Source/Spine38` (compiled into `1.7/Assemblies/Spine38.dll`) contains Esoteric Software LLC's Spine 3.8 Runtime (`spine-csharp`) under its own license, not CC BY-NC-SA 4.0. Its C# namespace has been adjusted to `Spine38` for side-by-side coexistence with Spine 4.2; the 2016 year in `AssemblyInfo.cs` is preserved verbatim from upstream.
+`Source/spine/Spine38` (compiled into `1.7/Assemblies/Spine38.dll`) contains Esoteric Software LLC's Spine 3.8 Runtime (`spine-csharp`) under its own license, not CC BY-NC-SA 4.0. Its C# namespace has been adjusted to `Spine38` for side-by-side coexistence with Spine 4.2; the 2016 year in `AssemblyInfo.cs` is preserved verbatim from upstream.
 
 - Copyright (c) 2013-2020, Esoteric Software LLC
 - 完整许可 / Full license: [Spine38-LICENSE.txt](Spine38-LICENSE.txt)
@@ -12,9 +12,9 @@
 
 ## Spine 4.2 Runtime (`spine-csharp`)
 
-`Source/Spine42`（对应发布程序集 `1.7/Assemblies/Spine42.dll`）包含 Esoteric Software LLC 的 Spine 4.2 Runtime（`spine-csharp`），保留其独立许可，并非 CC BY-NC-SA 4.0。
+`Source/spine/Spine42`（对应发布程序集 `1.7/Assemblies/Spine42.dll`）包含 Esoteric Software LLC 的 Spine 4.2 Runtime（`spine-csharp`），保留其独立许可，并非 CC BY-NC-SA 4.0。
 
-`Source/Spine42` (compiled into `1.7/Assemblies/Spine42.dll`) contains Esoteric Software LLC's Spine 4.2 Runtime (`spine-csharp`) under its own license, not CC BY-NC-SA 4.0.
+`Source/spine/Spine42` (compiled into `1.7/Assemblies/Spine42.dll`) contains Esoteric Software LLC's Spine 4.2 Runtime (`spine-csharp`) under its own license, not CC BY-NC-SA 4.0.
 
 - Copyright (c) 2013-2025, Esoteric Software LLC
 - 完整许可 / Full license: [Spine42-LICENSE.txt](Spine42-LICENSE.txt)
@@ -36,6 +36,6 @@ Pursuant to the Spine Runtimes License Agreement, integrating, modifying, or red
 
 ---
 
-`Source/SpriteEvo.Base`、`Source/SpriteEvo.Core`、`Source/SpriteEvo`、`Source/SpriteEvo.Experimental` 及由 `Source/Spine38.Waylith`、`Source/Spine42.Waylith` 编译的 `Source/Shared` 适配代码为 SpriteEvo 原创实现（Copyright (c) 2025-2026 Paluto22），采用根目录 [CC BY-NC-SA 4.0](../../LICENSE) 许可；仅声明外部前置依赖的独立 Mod 不受 NC/SA 约束。
+`Source/SpriteEvo`、`Source/SpriteEvo.Experimental` 及 `Source/spine-waylith`（`Spine38.Waylith`、`Spine42.Waylith`、`Shared`）中的框架与适配代码为 SpriteEvo 原创实现（Copyright (c) 2025-2026 Paluto22），采用 [CC BY-NC-SA 4.0](../LICENSE) 许可；仅声明外部前置依赖的独立 Mod 不受 NC/SA 约束。
 
-The framework code under `Source/SpriteEvo.Base`, `Source/SpriteEvo.Core`, `Source/SpriteEvo`, `Source/SpriteEvo.Experimental`, and the shared adapter code under `Source/Shared` (built by `Source/Spine38.Waylith` and `Source/Spine42.Waylith`) are original SpriteEvo code (Copyright (c) 2025-2026 Paluto22) licensed under [CC BY-NC-SA 4.0](../../LICENSE); independent mods that merely declare SpriteEvo as an external dependency are not restricted by the NC/SA terms.
+The framework and adapter code under `Source/SpriteEvo`, `Source/SpriteEvo.Experimental`, and `Source/spine-waylith` (`Spine38.Waylith`, `Spine42.Waylith`, and `Shared`) are original SpriteEvo code (Copyright (c) 2025-2026 Paluto22) licensed under [CC BY-NC-SA 4.0](../LICENSE); independent mods that merely declare SpriteEvo as an external dependency are not restricted by the NC/SA terms.

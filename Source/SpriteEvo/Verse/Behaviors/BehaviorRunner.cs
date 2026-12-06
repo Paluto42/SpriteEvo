@@ -37,6 +37,8 @@ namespace SpriteEvo.Behaviors
         List<SkeletonBehavior> pendingBehaviors;
         RunnerState state;
         int actionDepth;
+        int facingGeneration;
+        int variantGeneration;
 
         internal static bool HasGlobalProviders => globalProviders.Count > 0;
 
@@ -257,11 +259,15 @@ namespace SpriteEvo.Behaviors
         {
             if (!IsDispatchReady || context.Facing == facing) return;
 
+            int generation = ++facingGeneration;
             context.Facing = facing;
-            for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
+            for (int index = 0; index < activeBehaviors.Count; index++)
+            {
+                activeBehaviors[index].Context.Facing = facing;
+            }
+            for (int index = 0; index < activeBehaviors.Count && IsDispatchReady && facingGeneration == generation; index++)
             {
                 BehaviorEntry entry = activeBehaviors[index];
-                entry.Context.Facing = facing;
                 try
                 {
                     entry.Behavior.OnFacingChanged(entry.Context, facing);
@@ -277,11 +283,16 @@ namespace SpriteEvo.Behaviors
         {
             if (!IsDispatchReady) return;
 
+            int generation = ++variantGeneration;
             context.VariantId = currentVariantId;
-            for (int index = 0; index < activeBehaviors.Count && IsDispatchReady; index++)
+            // 先同步全部上下文再逐项回调；若某个回调内同步切到更新的变体，外层代数失效即刻停止广播旧值。
+            for (int index = 0; index < activeBehaviors.Count; index++)
+            {
+                activeBehaviors[index].Context.VariantId = currentVariantId;
+            }
+            for (int index = 0; index < activeBehaviors.Count && IsDispatchReady && variantGeneration == generation; index++)
             {
                 BehaviorEntry entry = activeBehaviors[index];
-                entry.Context.VariantId = currentVariantId;
                 try
                 {
                     entry.Behavior.OnVariantChanged(entry.Context, previousVariantId, currentVariantId);

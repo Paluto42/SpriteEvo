@@ -210,6 +210,15 @@ namespace SpriteEvo
             return animator != null && animator.TryGetAnimationDuration(animationName, out duration);
         }
 
+        internal bool TryGetEventTime(string animationName, string eventName, out float time)
+        {
+            time = 0f;
+            if (!UnityData.IsInMainThread || string.IsNullOrEmpty(animationName) || string.IsNullOrEmpty(eventName)) return false;
+
+            SkeletonAnimatorBase animator = ensureAnimator();
+            return animator != null && animator.TryGetEventTime(animationName, eventName, out time);
+        }
+
         internal bool SetTrackTimeScale(int track, float timeScale)
         {
             if (!UnityData.IsInMainThread || track < 0 || !float.IsFinite(timeScale) || timeScale < 0f) return false;
@@ -663,6 +672,11 @@ namespace SpriteEvo
                         (prepared.rejectedColors ??= []).Add(pair);
                     }
                 }
+            }
+
+            if (poseModifier != null)
+            {
+                animator.SetPoseModifier(poseModifier);
             }
         }
 

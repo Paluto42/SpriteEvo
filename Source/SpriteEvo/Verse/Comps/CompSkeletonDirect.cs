@@ -110,11 +110,14 @@ namespace SpriteEvo
 
             float deltaSeconds = Mathf.Clamp(ticksPassed / 60f, 0f, 0.25f);
             if (serial != commitSerial || currentAnimator.IsDisposed) return;
-            currentAnimator.Advance(deltaSeconds);
-            if (serial == commitSerial && !currentAnimator.IsDisposed)
-            {
-                runner?.Tick(deltaSeconds);
-            }
+
+            // 与 CompSkeletonPawn 一致：先由行为管线更新状态/切变体/调倍速，再推进当前动画器。
+            runner?.Tick(deltaSeconds);
+            if (isDestroyed || isReleasing || !ReferenceEquals(behaviorRunner, runner)) return;
+
+            SkeletonAnimatorBase activeAnimator = hostRecord?.Animator;
+            if (activeAnimator == null || activeAnimator.IsDisposed) return;
+            activeAnimator.Advance(deltaSeconds);
         }
 
         public override void PostDraw()

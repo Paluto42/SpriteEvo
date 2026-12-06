@@ -224,6 +224,37 @@ namespace SpriteEvo
             hasLastMapMatrix = true;
         }
 
+        /// <summary>立即按宿主当前朝向与卧床姿势同步动画器面与行为朝向，供 Tick 内先于视觉推进发生的即时骨骼查询使用。</summary>
+        public Rot4 SyncFacingNow()
+        {
+            if (!UnityData.IsInMainThread || isDestroyed || parent is not Pawn { Spawned: true } pawn)
+            {
+                return parent != null ? parent.Rotation : Rot4.South;
+            }
+
+            SkeletonAnimatorBase currentAnimator = EnsureAnimator();
+            if (currentAnimator == null || currentAnimator.IsDisposed) return pawn.Rotation;
+
+            SpineSkeletonDef def = ActiveSkeletonDef;
+            HorizontalFlipMode mode = def != null
+                ? def.ResolveFlipMode(state.activeVariantId)
+                : HorizontalFlipMode.None;
+            PawnPosture posture = pawn.GetPosture();
+            if (posture == PawnPosture.Standing || pawn.Crawling)
+            {
+                SkeletonHostUtil.UpdateHorizontalFacing(mode, pawn.Rotation, ref state.lastHorizontalWest);
+            }
+
+            Rot4 resolvedFacing = ResolveTickFacing(pawn, def, posture);
+            int serial = commitSerial;
+            currentAnimator.NotifyFacingChanged(SkeletonHostUtil.ToSkeletonFacing(resolvedFacing));
+            if (serial == commitSerial && !currentAnimator.IsDisposed)
+            {
+                behaviorRunner?.NotifyFacingChanged(resolvedFacing);
+            }
+            return resolvedFacing;
+        }
+
         internal void ProcessPostTickVisuals(int ticksPassed)
         {
             if (ticksPassed <= 0 || parent is not Pawn { Spawned: true } pawn) return;
@@ -260,11 +291,14 @@ namespace SpriteEvo
 
             float deltaSeconds = Mathf.Clamp(ticksPassed / 60f, 0f, 0.25f);
             if (serial != commitSerial || currentAnimator.IsDisposed) return;
-            currentAnimator.Advance(deltaSeconds);
-            if (serial == commitSerial && !currentAnimator.IsDisposed)
-            {
-                runner?.Tick(deltaSeconds);
-            }
+
+            // 先由行为管线更新状态/切变体/调倍速，再推进当前动画器，消除起步与停步慢一拍。
+            runner?.Tick(deltaSeconds);
+            if (isDestroyed || isReleasing || !ReferenceEquals(behaviorRunner, runner)) return;
+
+            SkeletonAnimatorBase activeAnimator = hostRecord?.Animator;
+            if (activeAnimator == null || activeAnimator.IsDisposed) return;
+            activeAnimator.Advance(deltaSeconds);
         }
 
         internal override bool TryGetHostMatrix(out Matrix4x4 worldMatrix)

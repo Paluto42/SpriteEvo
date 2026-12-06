@@ -8,17 +8,45 @@ namespace SpriteEvo
 {
     internal static class PawnDrawCommitScope
     {
+        readonly struct DrawNowColorEntry
+        {
+            public readonly PawnRenderNode_Skeleton Node;
+            public readonly Material Material;
+            public readonly Color PreviousColor;
+            public readonly int CommitDepth;
+
+            public DrawNowColorEntry(PawnRenderNode_Skeleton node, Material material, Color previousColor, int commitDepth)
+            {
+                Node = node;
+                Material = material;
+                PreviousColor = previousColor;
+                CommitDepth = commitDepth;
+            }
+        }
+
+        readonly struct MaterialBaseColorEntry
+        {
+            public readonly Color BaseColor;
+            public readonly int ActiveCount;
+
+            public MaterialBaseColorEntry(Color baseColor, int activeCount)
+            {
+                BaseColor = baseColor;
+                ActiveCount = activeCount;
+            }
+        }
+
         class CommitState
         {
             public int Depth;
             public bool PendingGraphicsDirty;
             public bool PendingRenderTreeDirty;
             public List<IDisposable> DeferredDisposals;
-            public readonly List<(PawnRenderNode_Skeleton Node, Material Material, Color PreviousColor, int CommitDepth)> DrawNowColorStack = [];
+            public readonly List<DrawNowColorEntry> DrawNowColorStack = [];
         }
 
         static readonly ConditionalWeakTable<Pawn, CommitState> commitStates = [];
-        static readonly Dictionary<Material, (Color BaseColor, int ActiveCount)> drawNowMaterialBaseColors = new(ReferenceEqualityComparer.Instance);
+        static readonly Dictionary<Material, MaterialBaseColorEntry> drawNowMaterialBaseColors = new(ReferenceEqualityComparer.Instance);
 
         internal static int Begin(Pawn pawn)
         {
@@ -33,7 +61,7 @@ namespace SpriteEvo
         {
             if (material == null) return Color.white;
 
-            if (drawNowMaterialBaseColors.TryGetValue(material, out (Color BaseColor, int ActiveCount) entry))
+            if (drawNowMaterialBaseColors.TryGetValue(material, out MaterialBaseColorEntry entry))
             {
                 return entry.BaseColor;
             }
@@ -45,17 +73,17 @@ namespace SpriteEvo
             if (pawn == null || node == null || material == null) return;
 
             Color previousColor = material.color;
-            if (drawNowMaterialBaseColors.TryGetValue(material, out (Color BaseColor, int ActiveCount) entry))
+            if (drawNowMaterialBaseColors.TryGetValue(material, out MaterialBaseColorEntry entry))
             {
-                drawNowMaterialBaseColors[material] = (entry.BaseColor, entry.ActiveCount + 1);
+                drawNowMaterialBaseColors[material] = new MaterialBaseColorEntry(entry.BaseColor, entry.ActiveCount + 1);
             }
             else
             {
-                drawNowMaterialBaseColors.Add(material, (previousColor, 1));
+                drawNowMaterialBaseColors.Add(material, new MaterialBaseColorEntry(previousColor, 1));
             }
 
             CommitState state = commitStates.GetOrCreateValue(pawn);
-            state.DrawNowColorStack.Add((node, material, previousColor, state.Depth));
+            state.DrawNowColorStack.Add(new DrawNowColorEntry(node, material, previousColor, state.Depth));
             material.color = tint;
         }
 
@@ -67,14 +95,14 @@ namespace SpriteEvo
             }
 
             int lastIndex = state.DrawNowColorStack.Count - 1;
-            (PawnRenderNode_Skeleton topNode, Material material, Color previousColor, int commitDepth) = state.DrawNowColorStack[lastIndex];
-            if (!ReferenceEquals(topNode, node) || commitDepth != state.Depth) return;
+            DrawNowColorEntry top = state.DrawNowColorStack[lastIndex];
+            if (!ReferenceEquals(top.Node, node) || top.CommitDepth != state.Depth) return;
 
             state.DrawNowColorStack.RemoveAt(lastIndex);
-            Color restoredColor = ReleaseMaterialBaseColor(material, previousColor);
-            if (material != null)
+            Color restoredColor = ReleaseMaterialBaseColor(top.Material, top.PreviousColor);
+            if (top.Material != null)
             {
-                material.color = restoredColor;
+                top.Material.color = restoredColor;
             }
         }
 
@@ -85,12 +113,12 @@ namespace SpriteEvo
             while (state.DrawNowColorStack.Count > savedColorStackCount)
             {
                 int lastIndex = state.DrawNowColorStack.Count - 1;
-                (PawnRenderNode_Skeleton _, Material material, Color previousColor, int _) = state.DrawNowColorStack[lastIndex];
+                DrawNowColorEntry top = state.DrawNowColorStack[lastIndex];
                 state.DrawNowColorStack.RemoveAt(lastIndex);
-                Color restoredColor = ReleaseMaterialBaseColor(material, previousColor);
-                if (material != null)
+                Color restoredColor = ReleaseMaterialBaseColor(top.Material, top.PreviousColor);
+                if (top.Material != null)
                 {
-                    material.color = restoredColor;
+                    top.Material.color = restoredColor;
                 }
             }
 
@@ -172,7 +200,7 @@ namespace SpriteEvo
                 disposals.AddRange(pending);
             }
             commitStates.Clear();
-            foreach (KeyValuePair<Material, (Color BaseColor, int ActiveCount)> entry in drawNowMaterialBaseColors)
+            foreach (KeyValuePair<Material, MaterialBaseColorEntry> entry in drawNowMaterialBaseColors)
             {
                 if (entry.Key != null)
                 {
@@ -209,7 +237,7 @@ namespace SpriteEvo
 
         static Color ReleaseMaterialBaseColor(Material material, Color previousColor)
         {
-            if (material == null || !drawNowMaterialBaseColors.TryGetValue(material, out (Color BaseColor, int ActiveCount) entry))
+            if (material == null || !drawNowMaterialBaseColors.TryGetValue(material, out MaterialBaseColorEntry entry))
             {
                 return previousColor;
             }
@@ -220,7 +248,7 @@ namespace SpriteEvo
                 return entry.BaseColor;
             }
 
-            drawNowMaterialBaseColors[material] = (entry.BaseColor, entry.ActiveCount - 1);
+            drawNowMaterialBaseColors[material] = new MaterialBaseColorEntry(entry.BaseColor, entry.ActiveCount - 1);
             return previousColor;
         }
     }

@@ -344,6 +344,16 @@ namespace SpriteEvo
             return animator.TryGetAnimationDuration(animationName, out duration);
         }
 
+        public bool TryGetEventTime(string animationName, string eventName, out float time)
+        {
+            if (!CanControlMainThread)
+            {
+                time = 0f;
+                return false;
+            }
+            return animator.TryGetEventTime(animationName, eventName, out time);
+        }
+
         public bool SetTrackTimeScale(int track, float timeScale) =>
             CanControlMainThread && animator.SetTrackTimeScale(track, timeScale);
 

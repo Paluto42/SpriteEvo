@@ -1,14 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <SpriteEvoPublish>true</SpriteEvoPublish>
+    <RootNamespace>SpriteEvo</RootNamespace>
+    <AssemblyName>SpriteEvo</AssemblyName>
+    <PublicizerRuntimeStrategies>IgnoresAccessChecksTo</PublicizerRuntimeStrategies>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Krafs.Publicizer" PrivateAssets="all" IncludeAssets="runtime; build; native; contentfiles; analyzers; buildtransitive" />
     <PackageReference Include="Krafs.Rimworld.Ref" PrivateAssets="all" ExcludeAssets="runtime" />
     <PackageReference Include="Lib.Harmony" PrivateAssets="all" ExcludeAssets="runtime" />
-    <ProjectReference Include="../SpriteEvo.Base/SpriteEvo.Base.csproj" />
-    <ProjectReference Include="../SpriteEvo.Core/SpriteEvo.Core.csproj" />
-    <ProjectReference Include="../Spine38.Waylith/Spine38.Waylith.csproj" />
-    <ProjectReference Include="../Spine42.Waylith/Spine42.Waylith.csproj" />
+    <Publicize Include="RimWorld" MemberPattern="^RimWorldWaylith\.Imgui\.ImGuiGuiBackend\.(frameActive|drawingEnabled|drawList|materialDraws|TryResolveTexture)$" IncludeVirtualMembers="false" />
+    <InternalsVisibleTo Include="Spine38.Waylith" />
+    <InternalsVisibleTo Include="Spine42.Waylith" />
   </ItemGroup>
   <ItemGroup>
     <Folder Include="Verse\Serialization\" />

@@ -4,8 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Krafs.Rimworld.Ref" PrivateAssets="all" ExcludeAssets="runtime" />
-    <ProjectReference Include="../SpriteEvo.Base/SpriteEvo.Base.csproj" />
-    <ProjectReference Include="../SpriteEvo.Core/SpriteEvo.Core.csproj" />
     <ProjectReference Include="../SpriteEvo/SpriteEvo.csproj" />
   </ItemGroup>
   <ItemGroup>

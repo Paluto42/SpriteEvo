@@ -84,9 +84,21 @@ namespace SpriteEvo
 
     internal class SkeletonHostService
     {
+        readonly struct EntityChannelKey<T> where T : class
+        {
+            public readonly T Entity;
+            public readonly string Channel;
+
+            public EntityChannelKey(T entity, string channel)
+            {
+                Entity = entity;
+                Channel = channel;
+            }
+        }
+
         readonly AssetLoadService assetLoadService;
-        readonly Dictionary<(Pawn, string), SkeletonHostRecord> pawnRecords = new(new ChannelComparer<Pawn>());
-        readonly Dictionary<(Thing, string), SkeletonHostRecord> thingRecords = new(new ChannelComparer<Thing>());
+        readonly Dictionary<EntityChannelKey<Pawn>, SkeletonHostRecord> pawnRecords = new(new ChannelComparer<Pawn>());
+        readonly Dictionary<EntityChannelKey<Thing>, SkeletonHostRecord> thingRecords = new(new ChannelComparer<Thing>());
         readonly ConditionalWeakTable<Pawn, CompSkeletonPawn[]> pawnComps = [];
         readonly HashSet<ISceneResettable> sceneResettables = new(ReferenceEqualityComparer.Instance);
         readonly HashSet<SkeletonHandle> activeUiHandles = new(ReferenceEqualityComparer.Instance);
@@ -95,14 +107,14 @@ namespace SpriteEvo
         int sceneGeneration;
         bool isClearing;
 
-        class ChannelComparer<T> : IEqualityComparer<(T Entity, string Channel)> where T : class
+        class ChannelComparer<T> : IEqualityComparer<EntityChannelKey<T>> where T : class
         {
-            public bool Equals((T Entity, string Channel) x, (T Entity, string Channel) y)
+            public bool Equals(EntityChannelKey<T> x, EntityChannelKey<T> y)
             {
                 return ReferenceEquals(x.Entity, y.Entity) && x.Channel == y.Channel;
             }
 
-            public int GetHashCode((T Entity, string Channel) key)
+            public int GetHashCode(EntityChannelKey<T> key)
             {
                 return HashCode.Combine(RuntimeHelpers.GetHashCode(key.Entity), key.Channel);
             }
@@ -208,7 +220,7 @@ namespace SpriteEvo
         }
 
         bool TryCreateCandidate<TEntity, TOwner>(
-            Dictionary<(TEntity, string), SkeletonHostRecord> table,
+            Dictionary<EntityChannelKey<TEntity>, SkeletonHostRecord> table,
             TEntity entity,
             TOwner owner,
             SpineSkeletonDef def,
@@ -332,7 +344,7 @@ namespace SpriteEvo
         {
             controller = null;
             if (!UnityData.IsInMainThread || pawn == null || string.IsNullOrEmpty(channel) ||
-                !pawnRecords.TryGetValue((pawn, channel), out SkeletonHostRecord record))
+                !pawnRecords.TryGetValue(new EntityChannelKey<Pawn>(pawn, channel), out SkeletonHostRecord record))
             {
                 return false;
             }
@@ -384,7 +396,7 @@ namespace SpriteEvo
         }
 
         bool IsChannelOwnedByOther<TEntity, TOwner>(
-            Dictionary<(TEntity, string), SkeletonHostRecord> table,
+            Dictionary<EntityChannelKey<TEntity>, SkeletonHostRecord> table,
             TEntity entity,
             string channel,
             TOwner owner,
@@ -395,7 +407,7 @@ namespace SpriteEvo
         {
             if (entity == null || owner == null || string.IsNullOrEmpty(channel)) return false;
 
-            if (table.TryGetValue((entity, channel), out SkeletonHostRecord existing) && !ReferenceEquals(ownerSelector(existing), owner))
+            if (table.TryGetValue(new EntityChannelKey<TEntity>(entity, channel), out SkeletonHostRecord existing) && !ReferenceEquals(ownerSelector(existing), owner))
             {
                 Log.ErrorOnce(
                     $"[SpriteEvo] Channel '{channel}' on {entityKind} {entity.ThingID} is already occupied by '{existing.Def?.defName ?? "<unknown>"}'.",
@@ -407,7 +419,7 @@ namespace SpriteEvo
         }
 
         bool CommitRecord<TEntity>(
-            Dictionary<(TEntity, string), SkeletonHostRecord> table,
+            Dictionary<EntityChannelKey<TEntity>, SkeletonHostRecord> table,
             TEntity entity,
             string channel,
             SkeletonHostRecord record,
@@ -419,14 +431,14 @@ namespace SpriteEvo
             {
                 throw new ArgumentException("Candidate does not match the registered entity and channel.", nameof(record));
             }
-            if (isClearing || record.SceneGeneration != sceneGeneration || record.IsDisposed || !table.TryAdd((entity, channel), record)) return false;
+            if (isClearing || record.SceneGeneration != sceneGeneration || record.IsDisposed || !table.TryAdd(new EntityChannelKey<TEntity>(entity, channel), record)) return false;
 
             RegisterSceneResettable(resettableOwner);
             return true;
         }
 
         static void ReleaseRecord<TEntity>(
-            Dictionary<(TEntity, string), SkeletonHostRecord> table,
+            Dictionary<EntityChannelKey<TEntity>, SkeletonHostRecord> table,
             TEntity entity,
             string channel,
             SkeletonHostRecord record)
@@ -438,7 +450,7 @@ namespace SpriteEvo
                 return;
             }
 
-            (TEntity, string) key = (entity, channel);
+            EntityChannelKey<TEntity> key = new(entity, channel);
             if (table.TryGetValue(key, out SkeletonHostRecord current) && ReferenceEquals(current, record))
             {
                 table.Remove(key);
@@ -451,7 +463,7 @@ namespace SpriteEvo
         }
 
         static void CollectHandles<TEntity>(
-            Dictionary<(TEntity, string), SkeletonHostRecord> table,
+            Dictionary<EntityChannelKey<TEntity>, SkeletonHostRecord> table,
             List<SkeletonHandle> results)
             where TEntity : class
         {
@@ -464,7 +476,7 @@ namespace SpriteEvo
             }
         }
 
-        static void DisposeAllRecords<TEntity>(Dictionary<(TEntity, string), SkeletonHostRecord> table)
+        static void DisposeAllRecords<TEntity>(Dictionary<EntityChannelKey<TEntity>, SkeletonHostRecord> table)
             where TEntity : class
         {
             if (table.Count == 0) return;

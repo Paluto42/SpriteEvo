@@ -57,7 +57,7 @@ SpriteEvo 同时内置 Spine 3.8 与 4.2 两套原生运行时，而不是通过
 ### Mod 接入
 
 1. 在 `About/About.xml` 中将 `Paluto22.SpriteEvo` 设为前置依赖并排在其后加载。
-2. 编写 C# 扩展时从发行包（Releases 或创意工坊目录）的 `1.7/Assemblies/` 中引用 `SpriteEvo.dll`、`SpriteEvo.Core.dll`、`SpriteEvo.Base.dll`（勿随下游 Mod 重复分发），并按常规 RimWorld 1.7 Mod 项目引用游戏目录下的 `Assembly-CSharp.dll` 与 `UnityStubs.dll`（调用 `SkeletonDraw` 或底层图形接口时一并引用 `Waylith.dll`）。
+2. 编写 C# 扩展时从发行包（Releases 或创意工坊目录）的 `1.7/Assemblies/` 中引用 `SpriteEvo.dll`（如需使用面部表情等试验性辅助组件，可额外引用 `SpriteEvo.Experimental.dll`；勿随下游 Mod 重复分发），并按常规 RimWorld 1.7 Mod 项目引用游戏目录下的 `Assembly-CSharp.dll` 与 `UnityStubs.dll`（调用 `SkeletonDraw` 或底层图形接口时一并引用 `Waylith.dll`）。
 3. 在 XML 中使用完整类名声明资源与预设（`<SpriteEvo.SpineAssetDef>`、`<SpriteEvo.SpineSkeletonDef>`、`<SpriteEvo.SpineEffectDef>`），并在目标 `ThingDef` 的 `<comps>` 中挂载 `SpriteEvo.CompProperties_SkeletonPawn` 或 `CompProperties_SkeletonDirect`。可参考 [Main/Examples](Main/Examples/) 里的示例模板或 [使用指南第 6 节](Docs/Usage.md#6-快速接入示例)。
 4. 外部逻辑触发一次性动画、外观、特效或向行为发送事件时，直接通过 `SkeletonUtil` 调用；持续的动画状态机与定时异步流程则继承 `SkeletonBehavior` 挂入 Def 的 `<behaviors>`（或用 `RegisterGlobalBehavior` 全局按条件注入），完整多轨状态机与表情示例见 [使用指南第 6.2 节](Docs/Usage.md#62-c-控制与-skeletonbehavior) 与 [FacialExpressionExample.cs](Main/Examples/FacialAnimation/FacialExpressionExample.cs)：
 

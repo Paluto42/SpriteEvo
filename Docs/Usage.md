@@ -6,7 +6,7 @@
 ## 1. 引用与前置
 
 - **Mod 前置**：在 `About/About.xml` 中将 `Paluto22.SpriteEvo` 设为依赖并排在其后加载。
-- **C# 编译引用**：从发行包（Releases 或创意工坊目录）的 `1.7/Assemblies/` 中引用 `SpriteEvo.dll`、`SpriteEvo.Core.dll`、`SpriteEvo.Base.dll`（如需使用面部表情等试验性辅助组件，可额外引用 `SpriteEvo.Experimental.dll`；勿随下游 Mod 重复分发）。因 RimWorld 1.7 公开 API 依赖 `Color`、`Vector2`、`Vector3`、`Rect`、`Matrix4x4` 与 `GuiVertex` 等类型，编译下游项目需同时引用游戏目录的 `Assembly-CSharp.dll` 与 `UnityStubs.dll`（调用 `SkeletonDraw` 或底层图形类型时一并引用 `Waylith.dll`）。
+- **C# 编译引用**：从发行包（Releases 或创意工坊目录）的 `1.7/Assemblies/` 中引用 `SpriteEvo.dll`（如需使用面部表情等试验性辅助组件，可额外引用 `SpriteEvo.Experimental.dll`；勿随下游 Mod 重复分发）。因 RimWorld 1.7 公开 API 依赖 `Color`、`Vector2`、`Vector3`、`Rect`、`Matrix4x4` 与 `GuiVertex` 等类型，编译下游项目需同时引用游戏目录的 `Assembly-CSharp.dll` 与 `UnityStubs.dll`（调用 `SkeletonDraw` 或底层图形类型时一并引用 `Waylith.dll`）。
 - **常用命名空间**：核心扩展与组件在 `SpriteEvo`；运行时接口与渲染效果在 `SpriteEvo.Runtime`；地图网格容器在 `SpriteEvo.Rendering`；UI 视图在 `SpriteEvo.UI`；行为脚本在 `SpriteEvo.Behaviors`；异步任务 `EvoTask` 在 `SpriteEvo.Threading`；资产加载与引用管理在 `SpriteEvo.Assets`。
 - **Spine 版本**：默认 Spine 4.2（`Spine42`），兼容 Spine 3.8（`Spine38`，旧版资产须显式指定 `<runtimeVersion>Spine38</runtimeVersion>`），直接读取导出文件（`.skel` / `.json` + `.atlas` + `.png`）。
 

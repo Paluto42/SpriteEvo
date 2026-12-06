@@ -3,6 +3,7 @@ using RimWorld;
 using SpriteEvo.Runtime;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 using Verse;
 
@@ -12,12 +13,23 @@ namespace SpriteEvo.HarmonyPatches
     internal static class Patch_PawnRenderTree
     {
         static readonly Assembly vanillaAssembly = typeof(Pawn).Assembly;
+        static readonly ConditionalWeakTable<PawnRenderTree, object> skeletonTrees = new();
+        static readonly object skeletonTreeMarker = new();
+        static volatile bool hasAnySkeletonTree;
+
+        internal static void MarkTreeHasSkeletonNode(PawnRenderTree tree)
+        {
+            if (tree == null) return;
+            skeletonTrees.AddOrUpdate(tree, skeletonTreeMarker);
+            hasAnySkeletonTree = true;
+        }
 
         [HarmonyPatch(nameof(PawnRenderTree.Draw), [typeof(PawnDrawParms)])]
         [HarmonyPrefix]
         static void Prefix_Draw(PawnRenderTree __instance, PawnDrawParms parms, List<PawnGraphicDrawRequest> ___drawRequests, out int __state)
         {
             __state = -1;
+            if (!hasAnySkeletonTree || !skeletonTrees.TryGetValue(__instance, out _)) return;
             int index = 0;
             while (index < ___drawRequests.Count && ___drawRequests[index].node is not PawnRenderNode_Skeleton)
             {
@@ -84,7 +96,7 @@ namespace SpriteEvo.HarmonyPatches
         [HarmonyPostfix]
         static void Postfix_ParallelPreDraw(PawnRenderTree __instance, List<PawnGraphicDrawRequest> ___drawRequests, PawnDrawParms parms)
         {
-            if (__instance.rootNode == null || ___drawRequests.Count == 0) return;
+            if (!hasAnySkeletonTree || __instance.rootNode == null || ___drawRequests.Count == 0 || !skeletonTrees.TryGetValue(__instance, out _)) return;
 
             RenderNodeSkipFlags flags = CollectSkipFlags(___drawRequests, parms, out bool hasSkeletonNode, out bool rebuilt, out RenderNodeSkipFlags previousFlags);
             if (!hasSkeletonNode) return;

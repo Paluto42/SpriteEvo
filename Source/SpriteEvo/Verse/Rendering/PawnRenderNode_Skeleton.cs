@@ -1,3 +1,4 @@
+using SpriteEvo.HarmonyPatches;
 using SpriteEvo.Rendering;
 using SpriteEvo.Runtime;
 using System;
@@ -17,6 +18,7 @@ namespace SpriteEvo
         public PawnRenderNode_Skeleton(Pawn pawn, PawnRenderNodeProperties properties, PawnRenderTree tree, CompSkeletonPawn comp) : base(pawn, properties, tree)
         {
             this.comp = comp;
+            Patch_PawnRenderTree.MarkTreeHasSkeletonNode(tree);
             comp?.RegisterRenderNodeIfUnset(this);
         }
 
@@ -70,7 +72,8 @@ namespace SpriteEvo
                 : SkeletonRenderEffect.None;
             SkeletonAnimatorBase animator = Animator;
             SkeletonFacing targetFacing = SkeletonHostUtil.ToSkeletonFacing(facing);
-            SkeletonMapMeshes meshes = animator?.PrepareMeshes(targetFacing, 0f, effect);
+            bool suppressPoseModifier = parms.Portrait || parms.Cache;
+            SkeletonMapMeshes meshes = animator?.PrepareMeshes(targetFacing, 0f, effect, suppressPoseModifier);
             if (start >= requests.Count || !ReferenceEquals(requests[start].node, this))
             {
                 PreparedAnimator = null;

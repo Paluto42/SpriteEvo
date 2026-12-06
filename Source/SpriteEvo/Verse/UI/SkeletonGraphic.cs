@@ -25,9 +25,23 @@ namespace SpriteEvo.UI
         // 单个三角形经矩形四边裁剪（缓冲区上限 8 顶点）最多产出 6 个三角形（18 个顶点）。
         const int MaxClippedTriangleVertices = 18;
 
+        readonly struct AttachChainEntry
+        {
+            public readonly SpineSkeletonDef Def;
+            public readonly string VariantId;
+            public readonly Pawn Pawn;
+
+            public AttachChainEntry(SpineSkeletonDef def, string variantId, Pawn pawn)
+            {
+                Def = def;
+                VariantId = variantId;
+                Pawn = pawn;
+            }
+        }
+
         readonly SkeletonHostKind hostKind;
         readonly bool resetOnSceneChange;
-        readonly List<(SpineSkeletonDef Def, string VariantId, Pawn Pawn)> attachingChain = [];
+        readonly List<AttachChainEntry> attachingChain = [];
         readonly List<GuiVertex> tmpVertices = [];
         readonly List<string> tmpApparelSkins = [];
         readonly List<OverlaySkinLayer> tmpOverlayLayers = [];
@@ -46,6 +60,7 @@ namespace SpriteEvo.UI
         Action<int, string> completedHandlers;
         Action<int, string> eventHandlers;
         Action<SkeletonEventData> eventDataHandlers;
+        Action<ISkeletonPoseContext> poseModifier;
 
         int bindingSerial;
         int commitSerial;
@@ -198,10 +213,10 @@ namespace SpriteEvo.UI
 
             for (int index = 0; index < attachingChain.Count; index++)
             {
-                (SpineSkeletonDef pendingDef, string pendingVariant, Pawn pendingPawn) = attachingChain[index];
-                if (pendingDef == skeleton &&
-                    pendingVariant == targetVariantId &&
-                    ReferenceEquals(pendingPawn, pawn))
+                AttachChainEntry pending = attachingChain[index];
+                if (pending.Def == skeleton &&
+                    pending.VariantId == targetVariantId &&
+                    ReferenceEquals(pending.Pawn, pawn))
                 {
                     return false;
                 }
@@ -239,7 +254,7 @@ namespace SpriteEvo.UI
             int committedBindingSerial = ++bindingSerial;
             int committedSerial = ++commitSerial;
             bool bound = false;
-            attachingChain.Add((skeleton, targetVariantId, pawn));
+            attachingChain.Add(new AttachChainEntry(skeleton, targetVariantId, pawn));
             try
             {
                 animator = nextAnimator;
@@ -378,6 +393,10 @@ namespace SpriteEvo.UI
                 ReplayExplicitSlotOverrides(nextAnimator, out List<string> attachments, out List<string> colors);
                 List<string> external = ReplayExplicitExternalAttachments(nextAnimator);
                 SkeletonHostUtil.ApplyApparelSkins(boundPawn, def, variantId, nextAnimator, tmpApparelSkins);
+                if (poseModifier != null)
+                {
+                    nextAnimator.SetPoseModifier(poseModifier);
+                }
                 if (preserveTracks)
                 {
                     SkeletonCompState.MigrateTracks(previousAnimator, nextAnimator, def, variantId);
@@ -511,14 +530,14 @@ namespace SpriteEvo.UI
             if (lastAdvanceFrame == frame) return false;
 
             lastAdvanceFrame = frame;
-            int serial = commitSerial;
-            SkeletonAnimatorBase currentAnimator = animator;
             BehaviorRunner runner = behaviorRunner;
-            currentAnimator.Advance(deltaSeconds);
-            if (!disposed && serial == commitSerial && ReferenceEquals(animator, currentAnimator) && !currentAnimator.IsDisposed)
-            {
-                runner?.Tick(deltaSeconds);
-            }
+            // 与地图宿主一致：先执行行为 Tick（允许切轨/切变体/调倍速），再推进当前动画器。
+            runner?.Tick(deltaSeconds);
+            if (disposed || !ReferenceEquals(behaviorRunner, runner)) return true;
+
+            SkeletonAnimatorBase activeAnimator = animator;
+            if (activeAnimator == null || activeAnimator.IsDisposed) return true;
+            activeAnimator.Advance(deltaSeconds);
 
             return true;
         }
@@ -762,6 +781,16 @@ namespace SpriteEvo.UI
             return animator.TryGetAnimationDuration(animationName, out duration);
         }
 
+        public bool TryGetEventTime(string animationName, string eventName, out float time)
+        {
+            if (!CanControlMainThread)
+            {
+                time = 0f;
+                return false;
+            }
+            return animator.TryGetEventTime(animationName, eventName, out time);
+        }
+
         public bool SetTrackTimeScale(int track, float timeScale) => CanControlMainThread && animator.SetTrackTimeScale(track, timeScale);
         public bool SetTrackTime(int track, float trackTime) => CanControlMainThread && animator.SetTrackTime(track, trackTime);
         public bool TryGetTrackTime(int track, out float trackTime)
@@ -788,6 +817,8 @@ namespace SpriteEvo.UI
 
         public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
         {
+            if (!UnityData.IsInMainThread || disposed) return;
+            poseModifier = modifier;
             if (CanControlMainThread) animator.SetPoseModifier(modifier);
         }
 
@@ -1119,6 +1150,7 @@ namespace SpriteEvo.UI
             skinExplicitlySet = false;
             timeScaleExplicitlySet = false;
             lastHorizontalWest = false;
+            poseModifier = null;
             explicitAttachments?.Clear();
             explicitSlotColors?.Clear();
             if (oldHandle != null)
