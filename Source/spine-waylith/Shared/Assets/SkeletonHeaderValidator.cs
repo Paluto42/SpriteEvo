@@ -16,7 +16,7 @@ internal static class SkeletonHeaderValidator
     const int BinaryHeaderPrefetchBytes = 256;
     const int JsonInitialPrefetchBytes = 16384;
     const int MaxJsonTokenBufferBytes = 4 * 1024 * 1024;
-    const long MaxJsonScanBytes = 128L * 1024L * 1024L;
+    const int MaxJsonReplayBytes = 2 * 1024 * 1024;
     static ReadOnlySpan<byte> Utf8Bom => [0xEF, 0xBB, 0xBF];
 
 #if SPINE42
@@ -45,58 +45,56 @@ internal static class SkeletonHeaderValidator
         ValidateVersion(version, path);
     }
 
-    // 单次打开骨架流并复用首块缓冲校验 JSON 头；仅对乱序且超出首块的 GZip JSON 才回放至内存流，其余路径零额外拷贝。
-    internal static Stream ValidateJson(SkeletonRuntimeAsset.BoundedSkeletonStream stream, string path)
+    // 头扫描仅支持 UTF-8（可带 BOM）；返回 true 表示前缀超限，调用方需从头重开。
+    internal static bool ValidateJson(SkeletonRuntimeAsset.BoundedSkeletonStream stream, string path)
     {
-        MemoryStream spooledGzip = null;
+        MemoryStream prefix = null;
         JsonHeaderScanner scanner = new();
-        Version version;
         try
         {
-            stream.EnsureBuffered(JsonInitialPrefetchBytes);
-            ReadOnlySpan<byte> initial = stream.BufferedSpan;
-            int consumed = scanner.Feed(initial, stream.IsEof);
-
-            if (!scanner.IsDone && !stream.IsEof)
+            Version version;
+            bool reopen = false;
+            try
             {
-                if (stream.IsGzip)
+                stream.EnsureBuffered(JsonInitialPrefetchBytes);
+                ReadOnlySpan<byte> initial = stream.BufferedSpan;
+                int consumed = scanner.Feed(initial, stream.IsEof);
+                if (!scanner.IsDone && !stream.IsEof)
                 {
-                    spooledGzip = ScanGzipJsonToBuffer(stream, path, ref scanner, initial, consumed);
+                    if (stream.IsGzip)
+                    {
+                        prefix = new MemoryStream(JsonInitialPrefetchBytes * 2);
+                        prefix.Write(initial);
+                    }
+                    ScanRemainingHeader(stream, path, ref scanner, initial.Slice(consumed), ref prefix);
+                    if (stream.IsGzip)
+                    {
+                        reopen = prefix == null;
+                    }
+                    else
+                    {
+                        stream.ResetPlainToStart();
+                    }
                 }
-                else
-                {
-                    ScanPlainJsonAndReset(stream, path, ref scanner, initial, consumed);
-                }
+
+                version = scanner.FinalizeVersion(path);
+            }
+            catch (Exception error) when (error is EndOfStreamException or FormatException or JsonException or InvalidDataException)
+            {
+                throw new InvalidDataException($"Corrupted Spine skeleton header: {path}.", error);
             }
 
-            version = scanner.FinalizeVersion(path);
-        }
-        catch (Exception error) when (error is EndOfStreamException or FormatException or JsonException or InvalidDataException)
-        {
-            spooledGzip?.Dispose();
-            throw new InvalidDataException($"Corrupted Spine skeleton header: {path}.", error);
-        }
-        catch
-        {
-            spooledGzip?.Dispose();
-            throw;
-        }
-
-        try
-        {
             ValidateVersion(version, path);
-            if (spooledGzip != null)
+            if (prefix != null)
             {
-                DrainRemainingGzip(stream, spooledGzip);
-                stream.VerifyCompleted();
-                spooledGzip.Position = 0;
+                stream.ReplayPrefix(prefix);
+                prefix = null;
             }
-            return spooledGzip;
+            return reopen;
         }
-        catch
+        finally
         {
-            spooledGzip?.Dispose();
-            throw;
+            prefix?.Dispose();
         }
     }
 
@@ -113,132 +111,50 @@ internal static class SkeletonHeaderValidator
         }
     }
 
-    static void ScanPlainJsonAndReset(
+    static void ScanRemainingHeader(
         SkeletonRuntimeAsset.BoundedSkeletonStream stream,
         string path,
         ref JsonHeaderScanner scanner,
-        ReadOnlySpan<byte> initial,
-        int consumed)
+        ReadOnlySpan<byte> tail,
+        ref MemoryStream prefix)
     {
-        int tailLength = initial.Length - consumed;
-        long totalScanned = initial.Length;
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Max(JsonInitialPrefetchBytes, tailLength));
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Max(JsonInitialPrefetchBytes, tail.Length));
         try
         {
-            if (tailLength > 0)
-            {
-                initial.Slice(consumed).CopyTo(buffer);
-            }
-            int buffered = tailLength;
+            tail.CopyTo(buffer);
+            int buffered = tail.Length;
             stream.DiscardBuffered();
 
             while (!scanner.IsDone)
             {
                 EnsureTokenBufferCapacity(ref buffer, buffered, path);
                 int read = stream.Read(buffer, buffered, buffer.Length - buffered);
-                bool isFinalBlock = read == 0;
-                if (read > 0)
+                if (prefix != null)
                 {
-                    totalScanned += read;
-                    if (totalScanned > MaxJsonScanBytes)
+                    if (prefix.Length + read > MaxJsonReplayBytes)
                     {
-                        throw new InvalidDataException($"Spine JSON header scan exceeds limit ({MaxJsonScanBytes} bytes): {path}.");
+                        prefix.Dispose();
+                        prefix = null;
                     }
-                    buffered += read;
+                    else
+                    {
+                        if (prefix.Length + read > prefix.Capacity)
+                        {
+                            prefix.Capacity = Math.Min(MaxJsonReplayBytes, prefix.Capacity * 2);
+                        }
+                        prefix.Write(buffer, buffered, read);
+                    }
                 }
-
-                int stepConsumed = scanner.Feed(buffer.AsSpan(0, buffered), isFinalBlock);
-                int remaining = buffered - stepConsumed;
-                if (remaining > 0 && stepConsumed > 0)
+                buffered += read;
+                int consumed = scanner.Feed(buffer.AsSpan(0, buffered), read == 0);
+                int remaining = buffered - consumed;
+                if (remaining > 0 && consumed > 0)
                 {
-                    Buffer.BlockCopy(buffer, stepConsumed, buffer, 0, remaining);
+                    Buffer.BlockCopy(buffer, consumed, buffer, 0, remaining);
                 }
                 buffered = remaining;
 
-                if (isFinalBlock) break;
-            }
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-
-        stream.ResetPlainToStart();
-    }
-
-    static MemoryStream ScanGzipJsonToBuffer(
-        SkeletonRuntimeAsset.BoundedSkeletonStream stream,
-        string path,
-        ref JsonHeaderScanner scanner,
-        ReadOnlySpan<byte> initial,
-        int consumed)
-    {
-        MemoryStream spooled = new(Math.Max(initial.Length * 2, 32768));
-        int tailLength = initial.Length - consumed;
-        long totalScanned = initial.Length;
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(Math.Max(JsonInitialPrefetchBytes, tailLength));
-        try
-        {
-            spooled.Write(initial);
-            if (tailLength > 0)
-            {
-                initial.Slice(consumed).CopyTo(buffer);
-            }
-            int buffered = tailLength;
-            stream.DiscardBuffered();
-
-            while (!scanner.IsDone)
-            {
-                EnsureTokenBufferCapacity(ref buffer, buffered, path);
-                int read = stream.Read(buffer, buffered, buffer.Length - buffered);
-                bool isFinalBlock = read == 0;
-                if (read > 0)
-                {
-                    spooled.Write(buffer, buffered, read);
-                    totalScanned += read;
-                    if (totalScanned > MaxJsonScanBytes)
-                    {
-                        throw new InvalidDataException($"Spine JSON header scan exceeds limit ({MaxJsonScanBytes} bytes): {path}.");
-                    }
-                    buffered += read;
-                }
-
-                int stepConsumed = scanner.Feed(buffer.AsSpan(0, buffered), isFinalBlock);
-                int remaining = buffered - stepConsumed;
-                if (remaining > 0 && stepConsumed > 0)
-                {
-                    Buffer.BlockCopy(buffer, stepConsumed, buffer, 0, remaining);
-                }
-                buffered = remaining;
-
-                if (isFinalBlock) break;
-            }
-
-            return spooled;
-        }
-        catch
-        {
-            spooled.Dispose();
-            throw;
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(buffer);
-        }
-    }
-
-    static void DrainRemainingGzip(SkeletonRuntimeAsset.BoundedSkeletonStream stream, MemoryStream destination)
-    {
-        if (stream.IsEof) return;
-
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(JsonInitialPrefetchBytes);
-        try
-        {
-            while (true)
-            {
-                int read = stream.Read(buffer, 0, buffer.Length);
-                if (read <= 0) break;
-                destination.Write(buffer, 0, read);
+                if (read == 0) break;
             }
         }
         finally

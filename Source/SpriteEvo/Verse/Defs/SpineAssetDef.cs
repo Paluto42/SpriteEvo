@@ -495,11 +495,25 @@ namespace SpriteEvo
         {
             List<FileCandidate> result = [];
             string[] files = Directory.GetFiles(directory);
+            HashSet<string> uncompressed = [];
+            for (int index = 0; index < files.Length; index++)
+            {
+                string fileName = Path.GetFileName(files[index]);
+                if (!fileName.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) && TryStripSkeletonSuffix(fileName, out string stem, out _))
+                {
+                    uncompressed.Add(SkeletonFileKey(fileName, stem));
+                }
+            }
             for (int index = 0; index < files.Length; index++)
             {
                 string fileName = Path.GetFileName(files[index]);
                 if (TryStripSkeletonSuffix(fileName, out string stem, out _))
                 {
+                    if (TryStripSuffix(fileName, ".gz", out string plainName) &&
+                        (uncompressed.Contains(SkeletonFileKey(plainName, stem)) || File.Exists(files[index][..^3])))
+                    {
+                        continue;
+                    }
                     result.Add(new FileCandidate(fileName, stem));
                 }
             }
@@ -535,17 +549,43 @@ namespace SpriteEvo
             }
             if (File.Exists(fullPath)) return true;
 
-            if (!configuredSkeleton.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
+            if (configuredSkeleton.EndsWith(".gz", StringComparison.OrdinalIgnoreCase)) return false;
+
+            string gzFullPath = fullPath + ".gz";
+            if (File.Exists(gzFullPath))
             {
-                string gzRelative = configuredSkeleton + ".gz";
-                if (AssetPathResolver.TryResolve(resolvedAssetDir, gzRelative, out string gzFullPath, out _) && File.Exists(gzFullPath))
-                {
-                    resolvedRelative = gzRelative;
-                    fullPath = gzFullPath;
-                    return true;
-                }
+                resolvedRelative = MakeRelativePath(resolvedAssetDir, gzFullPath);
+                fullPath = gzFullPath;
+                return true;
             }
-            return false;
+
+            string directory = Path.GetDirectoryName(fullPath);
+            string fileName = Path.GetFileName(fullPath);
+            if (!TryStripSkeletonSuffix(fileName, out string stem, out _) || !Directory.Exists(directory)) return false;
+
+            string targetKey = SkeletonFileKey(fileName, stem);
+            string match = null;
+            foreach (string candidate in Directory.EnumerateFiles(directory))
+            {
+                string candidateName = Path.GetFileName(candidate);
+                if (!TryStripSuffix(candidateName, ".gz", out string plainName) || !TryStripSkeletonSuffix(plainName, out string candidateStem, out _))
+                {
+                    continue;
+                }
+                if (SkeletonFileKey(plainName, candidateStem) != targetKey) continue;
+                if (match != null) return false;
+                match = candidate;
+            }
+            if (match == null) return false;
+
+            fullPath = match;
+            resolvedRelative = MakeRelativePath(resolvedAssetDir, match);
+            return true;
+        }
+
+        static string SkeletonFileKey(string fileName, string stem)
+        {
+            return stem + fileName[stem.Length..].ToLowerInvariant();
         }
 
         static bool TryStripSkeletonSuffix(string fileName, out string stem, out bool isBinary)

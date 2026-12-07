@@ -1,10 +1,10 @@
 using SpriteEvo.Assets;
 using SpriteEvo.Runtime;
 using System;
-using System.Buffers.Binary;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
-using System.IO.Compression;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using UnityEngine;
@@ -129,7 +129,6 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
         AtlasTextureLoader textures = new(Path.GetDirectoryName(atlasPath), !source.StraightAlphaInput, cancellationToken);
         Atlas atlas = null;
         BoundedSkeletonStream skeletonStream = null;
-        Stream jsonReplayStream = null;
         try
         {
             // 单次打开骨架流并先校验文件头版本，错版或损坏时跳过图集 PNG 解码，正常路径复用同流缓冲解析骨架。
@@ -138,9 +137,11 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
             {
                 SkeletonHeaderValidator.ValidateBinary(skeletonStream, skeletonPath);
             }
-            else
+            else if (SkeletonHeaderValidator.ValidateJson(skeletonStream, skeletonPath))
             {
-                jsonReplayStream = SkeletonHeaderValidator.ValidateJson(skeletonStream, skeletonPath);
+                cancellationToken.ThrowIfCancellationRequested();
+                skeletonStream.Dispose();
+                skeletonStream = OpenSkeletonStream(skeletonPath, exactReads: false, cancellationToken);
             }
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -162,19 +163,13 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
             if (source.BinarySkeleton)
             {
                 data = new SkeletonBinary(attachments) { Scale = source.Scale }.ReadSkeletonData(skeletonStream);
-                skeletonStream.VerifyCompleted();
             }
             else
             {
-                Stream jsonStream = jsonReplayStream ?? skeletonStream;
-                using StreamReader reader = new(jsonStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 16384, leaveOpen: true);
+                using StreamReader reader = new(skeletonStream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 16384, leaveOpen: true);
                 data = new SkeletonJson(attachments) { Scale = source.Scale }.ReadSkeletonData(reader);
-                if (jsonReplayStream == null)
-                {
-                    skeletonStream.VerifyCompleted();
-                }
             }
-            cancellationToken.ThrowIfCancellationRequested();
+            skeletonStream.VerifyCompleted();
             if (data == null || data.Bones.Count == 0 || data.Bones.Items[0].Parent != null)
             {
                 throw new InvalidDataException($"Skeleton has no valid root bone: {skeletonPath}.");
@@ -217,13 +212,13 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
         }
         finally
         {
-            jsonReplayStream?.Dispose();
             skeletonStream?.Dispose();
         }
     }
 
     internal static BoundedSkeletonStream OpenSkeletonStream(string skeletonPath, bool exactReads, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         FileStream fileStream = File.OpenRead(skeletonPath);
         try
         {
@@ -236,24 +231,17 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
                 isGzip = b0 == 0x1F && b1 == 0x8B;
             }
 
-            if (isGzip)
+            if (!isGzip && skeletonPath.EndsWith(".gz", StringComparison.OrdinalIgnoreCase))
             {
-                if (fileStream.Length < 18L)
-                {
-                    throw new InvalidDataException($"Truncated GZip Spine skeleton: {skeletonPath}.");
-                }
-
-                // 分块流式解压并限制总展开字节、检查取消令牌，且在读取完毕后校验 GZip 8 字节尾部（CRC32 + ISIZE）。
-                GZipStream gzip = new(fileStream, CompressionMode.Decompress, leaveOpen: true);
-                return new BoundedSkeletonStream(skeletonPath, fileStream, gzip, true, exactReads, MaxDecompressedSkeletonBytes, cancellationToken);
+                throw new InvalidDataException($"Invalid or truncated GZip Spine skeleton: {skeletonPath}.");
             }
 
-            if (fileStream.Length > MaxDecompressedSkeletonBytes)
+            if (!isGzip && fileStream.Length > MaxDecompressedSkeletonBytes)
             {
                 throw new InvalidDataException($"Spine skeleton exceeds size limit ({MaxDecompressedSkeletonBytes} bytes): {skeletonPath}.");
             }
 
-            return new BoundedSkeletonStream(skeletonPath, fileStream, fileStream, false, exactReads, MaxDecompressedSkeletonBytes, cancellationToken);
+            return new BoundedSkeletonStream(skeletonPath, fileStream, isGzip, exactReads, cancellationToken);
         }
         catch
         {
@@ -265,21 +253,19 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
     internal sealed class BoundedSkeletonStream : Stream
     {
         const int BufferSize = 16384;
-        static readonly uint[] Crc32Table = BuildCrc32Table();
 
         readonly string path;
-        readonly FileStream fileStream;
-        readonly Stream sourceStream;
+        readonly Stream source;
+        readonly GzipInflater inflater;
         readonly bool isGzip;
         readonly bool exactReads;
-        readonly long maxBytes;
         readonly CancellationToken cancellationToken;
-        readonly byte[] buffer = new byte[BufferSize];
+        readonly byte[] buffer;
 
+        MemoryStream replayPrefix;
         int bufferPos;
         int bufferLen;
         long totalRead;
-        uint crc = 0xFFFFFFFFu;
         bool eof;
         bool disposed;
 
@@ -289,26 +275,14 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
 
         public void EnsureBuffered(int minBytes)
         {
-            int target = Math.Min(minBytes, buffer.Length);
+            int target = Math.Min(minBytes, BufferSize);
             while (!eof && bufferLen < target)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                int read = sourceStream.Read(buffer, bufferLen, buffer.Length - bufferLen);
+                int read = ReadNextBlock(bufferLen);
                 if (read <= 0)
                 {
                     eof = true;
                     break;
-                }
-
-                totalRead += read;
-                if (totalRead > maxBytes)
-                {
-                    throw new InvalidDataException($"Decompressed Spine skeleton exceeds size limit ({maxBytes} bytes): {path}.");
-                }
-
-                if (isGzip)
-                {
-                    crc = UpdateCrc32(crc, buffer, bufferLen, read);
                 }
 
                 bufferLen += read;
@@ -320,11 +294,17 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
             bufferPos = bufferLen;
         }
 
+        public void ReplayPrefix(MemoryStream prefix)
+        {
+            prefix.Position = 0;
+            replayPrefix = prefix;
+        }
+
         public void ResetPlainToStart()
         {
             if (isGzip) throw new NotSupportedException("Cannot rewind a GZip skeleton stream.");
 
-            fileStream.Position = 0;
+            source.Position = 0;
             bufferPos = 0;
             bufferLen = 0;
             totalRead = 0;
@@ -333,20 +313,28 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
 
         public BoundedSkeletonStream(
             string path,
-            FileStream fileStream,
-            Stream sourceStream,
+            Stream source,
             bool isGzip,
             bool exactReads,
-            long maxBytes,
             CancellationToken cancellationToken)
         {
             this.path = path;
-            this.fileStream = fileStream;
-            this.sourceStream = sourceStream;
+            this.source = source;
             this.isGzip = isGzip;
             this.exactReads = exactReads;
-            this.maxBytes = maxBytes;
             this.cancellationToken = cancellationToken;
+            buffer = isGzip ? ArrayPool<byte>.Shared.Rent(BufferSize * 2) : new byte[BufferSize];
+            if (!isGzip) return;
+
+            try
+            {
+                inflater = new GzipInflater(source, buffer, BufferSize, path, cancellationToken);
+            }
+            catch
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+                throw;
+            }
         }
 
         public override bool CanRead => true;
@@ -355,12 +343,21 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
         public override long Length => throw new NotSupportedException();
         public override long Position
         {
-            get => totalRead - (bufferLen - bufferPos);
+            get => totalRead - (bufferLen - bufferPos) - (replayPrefix == null ? 0L : replayPrefix.Length - replayPrefix.Position);
             set => throw new NotSupportedException();
         }
 
         public override int ReadByte()
         {
+            if (replayPrefix != null)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int value = replayPrefix.ReadByte();
+                if (value >= 0) return value;
+                replayPrefix.Dispose();
+                replayPrefix = null;
+            }
+
             if (bufferPos >= bufferLen && !Refill())
             {
                 if (exactReads) throw new EndOfStreamException($"Unexpected end of Spine skeleton stream: {path}.");
@@ -372,6 +369,15 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
         public override int Read(byte[] dest, int offset, int count)
         {
             if (count <= 0) return 0;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (replayPrefix != null)
+            {
+                int read = replayPrefix.Read(dest, offset, Math.Min(count, BufferSize));
+                if (read > 0) return read;
+                replayPrefix.Dispose();
+                replayPrefix = null;
+            }
 
             int copied = 0;
             while (copied < count)
@@ -400,6 +406,7 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
 
         public void VerifyCompleted()
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!isGzip) return;
 
             while (!eof)
@@ -408,25 +415,14 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
                 Refill();
             }
 
-            uint actualCrc = ~crc;
-            uint actualIsize = (uint)totalRead;
-            Span<byte> trailer = stackalloc byte[8];
-            fileStream.Seek(-8L, SeekOrigin.End);
-            fileStream.ReadExactly(trailer);
-            uint expectedCrc = BinaryPrimitives.ReadUInt32LittleEndian(trailer.Slice(0, 4));
-            uint expectedIsize = BinaryPrimitives.ReadUInt32LittleEndian(trailer.Slice(4, 4));
-            if (actualCrc != expectedCrc || actualIsize != expectedIsize)
-            {
-                throw new InvalidDataException($"Corrupted or truncated GZip trailer in Spine skeleton: {path}.");
-            }
+            cancellationToken.ThrowIfCancellationRequested();
         }
 
         bool Refill()
         {
             if (eof) return false;
 
-            cancellationToken.ThrowIfCancellationRequested();
-            int read = sourceStream.Read(buffer, 0, buffer.Length);
+            int read = ReadNextBlock(0);
             if (read <= 0)
             {
                 eof = true;
@@ -435,47 +431,22 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
                 return false;
             }
 
-            totalRead += read;
-            if (totalRead > maxBytes)
-            {
-                throw new InvalidDataException($"Decompressed Spine skeleton exceeds size limit ({maxBytes} bytes): {path}.");
-            }
-
-            if (isGzip)
-            {
-                crc = UpdateCrc32(crc, buffer, 0, read);
-            }
-
             bufferPos = 0;
             bufferLen = read;
             return true;
         }
 
-        static uint UpdateCrc32(uint current, byte[] data, int offset, int count)
+        int ReadNextBlock(int offset)
         {
-            uint value = current;
-            uint[] table = Crc32Table;
-            int end = offset + count;
-            for (int index = offset; index < end; index++)
+            cancellationToken.ThrowIfCancellationRequested();
+            int count = BufferSize - offset;
+            int read = inflater == null ? source.Read(buffer, offset, count) : inflater.Read(offset, count);
+            totalRead += read;
+            if (totalRead > MaxDecompressedSkeletonBytes)
             {
-                value = table[(value ^ data[index]) & 0xFFu] ^ (value >> 8);
+                throw new InvalidDataException($"Decompressed Spine skeleton exceeds size limit ({MaxDecompressedSkeletonBytes} bytes): {path}.");
             }
-            return value;
-        }
-
-        static uint[] BuildCrc32Table()
-        {
-            uint[] table = new uint[256];
-            for (uint index = 0; index < 256; index++)
-            {
-                uint c = index;
-                for (int bit = 0; bit < 8; bit++)
-                {
-                    c = (c & 1u) != 0u ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
-                }
-                table[index] = c;
-            }
-            return table;
+            return read;
         }
 
         public override void Flush() => throw new NotSupportedException();
@@ -490,15 +461,141 @@ internal class SkeletonRuntimeAsset : ISkeletonBackendAsset
                 disposed = true;
                 if (disposing)
                 {
-                    if (!ReferenceEquals(sourceStream, fileStream))
+                    replayPrefix?.Dispose();
+                    if (inflater != null)
                     {
-                        sourceStream.Dispose();
+                        inflater.Dispose();
+                        ArrayPool<byte>.Shared.Return(buffer);
                     }
-                    fileStream.Dispose();
+                    source.Dispose();
                 }
             }
             base.Dispose(disposing);
         }
+    }
+
+    sealed class GzipInflater : IDisposable
+    {
+        const string CompressionLibrary = "System.IO.Compression.Native";
+        const int GzipWindowBits = 15 + 16;
+        const int NoFlush = 0;
+        const int Ok = 0;
+        const int StreamEnd = 1;
+        const int MemoryError = -4;
+
+        readonly Stream source;
+        readonly byte[] buffer;
+        readonly int blockSize;
+        readonly GCHandle pinnedBuffer;
+        readonly IntPtr bufferAddress;
+        readonly string path;
+        readonly CancellationToken cancellationToken;
+        ZStream stream;
+        bool memberEnded;
+
+        // 与 .NET 10 随附的压缩库使用同一结构。
+        [StructLayout(LayoutKind.Sequential)]
+        struct ZStream
+        {
+            public IntPtr NextIn;
+            public IntPtr NextOut;
+            public IntPtr Message;
+            public IntPtr State;
+            public uint AvailableIn;
+            public uint AvailableOut;
+        }
+
+        public GzipInflater(Stream source, byte[] buffer, int blockSize, string path, CancellationToken cancellationToken)
+        {
+            this.source = source;
+            this.buffer = buffer;
+            this.blockSize = blockSize;
+            this.path = path;
+            this.cancellationToken = cancellationToken;
+            pinnedBuffer = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+            try
+            {
+                bufferAddress = pinnedBuffer.AddrOfPinnedObject();
+                CheckStatus(InflateInit(ref stream, GzipWindowBits));
+            }
+            catch
+            {
+                pinnedBuffer.Free();
+                throw;
+            }
+        }
+
+        public int Read(int offset, int count)
+        {
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (stream.AvailableIn == 0)
+                {
+                    // 前半块存解压输出，后半块存压缩输入，避免两块缓冲相互覆盖。
+                    int read = source.Read(buffer, blockSize, blockSize);
+                    if (read == 0 && memberEnded) return 0;
+                    stream.NextIn = IntPtr.Add(bufferAddress, blockSize);
+                    stream.AvailableIn = (uint)read;
+                }
+
+                if (memberEnded)
+                {
+                    CheckStatus(InflateReset(ref stream, GzipWindowBits));
+                    memberEnded = false;
+                }
+
+                uint availableIn = stream.AvailableIn;
+                stream.NextOut = IntPtr.Add(bufferAddress, offset);
+                stream.AvailableOut = (uint)count;
+                int status = Inflate(ref stream, NoFlush);
+                int written = count - (int)stream.AvailableOut;
+
+                // zlib 读完并校验当前成员的 CRC32 和 ISIZE 才返回 StreamEnd。
+                memberEnded = status == StreamEnd;
+                if (!memberEnded)
+                {
+                    CheckStatus(status);
+                    if (written == 0 && stream.AvailableIn == availableIn) throw InvalidGzip();
+                }
+                if (written > 0) return written;
+            }
+        }
+
+        InvalidDataException InvalidGzip()
+        {
+            return new InvalidDataException($"Invalid or truncated GZip member in Spine skeleton: {path}.");
+        }
+
+        void CheckStatus(int status)
+        {
+            if (status == MemoryError) throw new OutOfMemoryException($"Unable to inflate Spine skeleton: {path}.");
+            if (status != Ok) throw InvalidGzip();
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                InflateEnd(ref stream);
+            }
+            finally
+            {
+                pinnedBuffer.Free();
+            }
+        }
+
+        [DllImport(CompressionLibrary, EntryPoint = "CompressionNative_InflateInit2_", ExactSpelling = true)]
+        static extern int InflateInit(ref ZStream stream, int windowBits);
+
+        [DllImport(CompressionLibrary, EntryPoint = "CompressionNative_InflateReset2_", ExactSpelling = true)]
+        static extern int InflateReset(ref ZStream stream, int windowBits);
+
+        [DllImport(CompressionLibrary, EntryPoint = "CompressionNative_Inflate", ExactSpelling = true)]
+        static extern int Inflate(ref ZStream stream, int flush);
+
+        [DllImport(CompressionLibrary, EntryPoint = "CompressionNative_InflateEnd", ExactSpelling = true)]
+        static extern int InflateEnd(ref ZStream stream);
     }
 
     // 仅主线程上传预解码图集纹理。

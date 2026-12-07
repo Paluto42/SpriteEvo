@@ -59,9 +59,10 @@ namespace SpriteEvo.Assets
             Id = id;
             RuntimeVersion = runtimeVersion;
             RootDir = rootDir;
-            AssetFolder = assetFolder;
-            AtlasFile = atlasFile;
-            SkeletonFile = skeletonFile;
+            AssetFolder = NormalizeRelativePath(rootDir, assetFolder, isDirectory: true);
+            AssetPathResolver.TryResolve(rootDir, AssetFolder, out string folder, out _);
+            AtlasFile = NormalizeRelativePath(folder, atlasFile, isDirectory: false);
+            SkeletonFile = NormalizeRelativePath(folder, skeletonFile, isDirectory: false);
             BinarySkeleton = binarySkeleton;
             StraightAlphaInput = straightAlphaInput;
             Scale = scale;
@@ -102,6 +103,13 @@ namespace SpriteEvo.Assets
             return cachedHashCode;
         }
 
+        static string NormalizeRelativePath(string rootDir, string relativePath, bool isDirectory)
+        {
+            if (!AssetPathResolver.TryResolve(rootDir, relativePath, out string resolved, out _)) return relativePath;
+            if (isDirectory) resolved = Path.TrimEndingDirectorySeparator(resolved);
+            return Path.GetRelativePath(rootDir, resolved).Replace('\\', '/');
+        }
+
         int ComputeHashCode()
         {
             HashCode hash = new();
@@ -130,6 +138,7 @@ namespace SpriteEvo.Assets
         {
             resolvedPath = null;
             error = null;
+            if (!string.IsNullOrEmpty(relativePath)) relativePath = relativePath.Replace('\\', '/');
             if (string.IsNullOrWhiteSpace(rootDir) || string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
             {
                 error = $"Invalid Spine asset path: '{rootDir}' / '{relativePath}'.";
