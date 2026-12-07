@@ -127,6 +127,17 @@ namespace SpriteEvo.Runtime
         {
             if (IsDisposed || instance == null || asset == null) return null;
 
+            ISkeletonInstance renderInstance = GetAnchorInstance(facing);
+
+            SkeletonFacing? geometryFacing = ResolveGeometryFacing(facing);
+            PrepareRenderGeometry(renderInstance, facing, geometryFacing, suppressPoseModifier);
+            if (IsDisposed || instance == null) return null;
+
+            return UpdateMeshBank(meshBank, (int)facing, suppressPoseModifier, renderInstance, asset, maxSlotDepthSpan, effect);
+        }
+
+        internal override ISkeletonInstance GetAnchorInstance(SkeletonFacing facing)
+        {
             ISkeletonInstance renderInstance = instance;
             if (RequiresAlternateFacingPose(facing))
             {
@@ -138,11 +149,7 @@ namespace SpriteEvo.Runtime
                 }
             }
 
-            SkeletonFacing? geometryFacing = ResolveGeometryFacing(facing);
-            PrepareInstanceGeometry(renderInstance, geometryFacing, suppressPoseModifier);
-            if (IsDisposed || instance == null) return null;
-
-            return UpdateMeshBank(meshBank, (int)facing, suppressPoseModifier, renderInstance, asset, maxSlotDepthSpan, effect);
+            return renderInstance;
         }
 
         public override ISkeletonInstance PrepareGraphicInstance(SkeletonFacing? facing)
@@ -711,7 +718,7 @@ namespace SpriteEvo.Runtime
         {
             if (portraitInstance != null || portraitCreationFailed || asset == null) return portraitInstance;
 
-            if (!TryCreateSiblingInstance(asset, false, out portraitInstance))
+            if (!TryCreateSiblingInstance(asset, Model.PrimaryAsset, false, out portraitInstance))
             {
                 portraitCreationFailed = true;
                 return null;

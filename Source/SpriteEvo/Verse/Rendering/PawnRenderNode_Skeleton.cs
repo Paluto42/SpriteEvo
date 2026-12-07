@@ -118,7 +118,7 @@ namespace SpriteEvo
             SkeletonAnimatorBase animator = Animator;
             SkeletonFacing targetFacing = SkeletonHostUtil.ToSkeletonFacing(facing);
             bool suppressPoseModifier = parms.Portrait || parms.Cache;
-            SkeletonMapMeshes meshes = animator?.PrepareMeshes(targetFacing, 0f, effect, suppressPoseModifier);
+            SkeletonMapMeshes meshes = animator?.PrepareMapMeshes(targetFacing, effect, suppressPoseModifier, comp?.AimTargets, in matrix);
             if (start >= requests.Count || !ReferenceEquals(requests[start].node, this))
             {
                 PreparedAnimator = null;

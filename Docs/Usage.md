@@ -367,3 +367,51 @@ if (SkeletonUtil.TryCreateAnimator(myDef, out SkeletonAnimatorBase animator))
 - 在游戏内打开骨骼检视器并切换到 `Perf` 页，可查看各阶段耗时（`Advance` / `Geometry` / `MeshUpload` / `MapDraw*`）、分段与三角数、材质重绑、头像同步次数及活跃实例列表（点击行直接跳转检视）。
 - `SpriteEvo.Profiler.SkeletonPerfStats.Enabled` 默认关闭；打开 `Perf` 页时仅开启窗口自身采样，关闭窗口后不会覆盖外部代码主动开启的状态。
 - `SpriteEvo.MeshUpload`、`SpriteEvo.PawnRenderTree.Prepare`、`SpriteEvo.AtlasUpload` 已接入原版 `DeepProfiler`，可直接配合 `Prefs.LogVerbose` 或 Dubs Performance Analyzer 分析。
+
+### 6.6 地图挂点与瞄准
+
+`SpineAssetDef` 的 `anchors` 声明从当前姿态读取的位置与射向；`aimProfiles` 引用挂点 ID，声明可以修改的骨骼。不需要瞄准的特效挂点只写 `anchors`。
+
+| 挂点来源 | 字段 |
+| --- | --- |
+| 骨骼原点 | `bone`，默认沿骨骼局部 `+X` |
+| 骨骼局部点 | `bone`，可选 `localOffset` 与 `localDirection`（二维向量，如 `(1, 0)`） |
+| Spine Point | `slot` + `attachment`，必须匹配当前 Point 附件 |
+| 纹理区域或网格前沿 | `slot` + `attachment` + 从零计数的 `frontVertexIndex` / `backVertexIndex`，可用 `tipSlot` + `tipAttachment` 补充更靠前的部分 |
+
+挂点与瞄准配置都可写 `facings`（如 `North`、`Side` 或 `East, South`）；不写表示全向默认项。同 ID 的明确朝向项覆盖默认项，明确掩码之间不能重叠。挂点仍遵守该朝向的槽位可见性；换了附件、隐藏了槽位或顶点索引越界时不会沿用旧位置。
+
+独立炮塔示例，`BarrelTip` 的局部 `+X` 是资产作者标明的射向：
+
+```xml
+<SpriteEvo.SpineAssetDef>
+    <defName>Example_TurretAsset</defName>
+    <assetFolder>Assets/Turret</assetFolder>
+    <anchors>
+        <li>
+            <id>muzzle</id>
+            <bone>BarrelTip</bone>
+        </li>
+    </anchors>
+    <aimProfiles>
+        <li>
+            <id>turret</id>
+            <anchor>muzzle</anchor>
+            <rotationBone>TurretPivot</rotationBone>
+        </li>
+    </aimProfiles>
+</SpriteEvo.SpineAssetDef>
+```
+
+`maxAimDeltaDegrees` 默认 180°。持握可写 `primaryArm`（`upperBone`、`forearmBone`、`handBone`），另配 `supportArm` 做双手持握。可选的 `chestBone`、`maxTorsoLeanDegrees` 和 `torsoLeanFactor` 控制倾身；副手够不到时保留主手和武器。多个目标互不影响时可同时生效；若一项改动了另一项依赖的骨骼，按 XML 声明顺序优先，而不是按 C# 设置顺序。
+
+```csharp
+comp.SetAimTarget("turret", targetWorld, 1f);
+if (comp.TryGetAnchorWorld("muzzle", out Vector3 position, out Vector3 forward))
+{
+    // 使用世界坐标与单位射向。
+}
+comp.ClearAimTarget("turret");
+```
+
+`SetAimTarget` 只记录瞬态世界目标与 0–1 权重，返回值表示输入已接受，不代表挂点已求出；权重为 0 等同于清除该项。射击时若 Pawn 需要先转身，应显式调用 `SyncFacingNow()`。查询使用当前地图矩阵和对应朝向的姿态，不推进动画或生成网格；自定义 `SetPoseModifier` 先执行，内置瞄准随后执行，肖像与缓存预览不使用地图瞄准。

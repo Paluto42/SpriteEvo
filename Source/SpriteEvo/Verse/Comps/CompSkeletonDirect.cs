@@ -187,7 +187,7 @@ namespace SpriteEvo
             if (currentModel == null || currentModel.IsDisposed || !TryComputeDrawMatrix(out Matrix4x4 matrix, out Rot4 renderFacing)) return;
 
             SkeletonRenderEffect effect = state.activeMapEffect;
-            SkeletonMapMeshes meshes = currentModel.Animator.PrepareMeshes(SkeletonHostUtil.ToSkeletonFacing(renderFacing), 0f, effect);
+            SkeletonMapMeshes meshes = currentModel.Animator.PrepareMapMeshes(SkeletonHostUtil.ToSkeletonFacing(renderFacing), effect, false, AimTargets, in matrix);
             if (meshes == null || IsStaleRecord(currentModel)) return;
 
             activeDrawingRecord = currentModel;
@@ -462,6 +462,7 @@ namespace SpriteEvo
         {
             if (unregister)
             {
+                ClearAimTargetsOnRelease();
                 EvoRuntime.Hosts.UnregisterSceneResettable(this);
                 if (registeredTickMap != null)
                 {

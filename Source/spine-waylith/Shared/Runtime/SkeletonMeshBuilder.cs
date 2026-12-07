@@ -86,15 +86,13 @@ internal class SkeletonMeshBuilder
     public void Build(Skeleton skeleton, int? facing)
     {
         ActiveSegmentCount = 0;
-        bool filterDirections = visibleDirections != null && facing.HasValue && (uint)facing.Value < 4u;
-        int mask = filterDirections ? 1 << facing.Value : (int)SpriteEvo.Runtime.SkeletonFacingMask.All;
         ExposedList<Slot> order = skeleton.DrawOrder;
         try
         {
             for (int i = 0; i < order.Count; i++)
             {
                 Slot slot = order.Items[i];
-                if (slot.Bone.Active && (!filterDirections || (visibleDirections[slot.Data.Index] & mask) != 0))
+                if (slot.Bone.Active && IsSlotVisible(slot.Data.Index, facing))
                 {
                     if (slot.Attachment is ClippingAttachment clip && useClipping)
                     {

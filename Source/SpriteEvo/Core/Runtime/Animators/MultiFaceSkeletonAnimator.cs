@@ -210,7 +210,7 @@ namespace SpriteEvo.Runtime
 
             SkeletonFacing? geometryFacing = ResolveGeometryFacing(facing);
             int cacheSlot = UsesSlotFiltering || UsesAnimPrefixes ? (int)facing : 0;
-            PrepareInstanceGeometry(renderInstance, geometryFacing, suppressPoseModifier);
+            PrepareRenderGeometry(renderInstance, facing, geometryFacing, suppressPoseModifier);
             if (IsDisposed || renderFace.Instance == null) return null;
 
             return UpdateMeshBank(
@@ -221,6 +221,11 @@ namespace SpriteEvo.Runtime
                 renderFace.Asset,
                 maxSlotDepthSpan,
                 effect);
+        }
+
+        internal override ISkeletonInstance GetAnchorInstance(SkeletonFacing facing)
+        {
+            return faces.Count > 0 && TryPrepareRenderInstance(facing, out _, out ISkeletonInstance instance) ? instance : null;
         }
 
         public override ISkeletonInstance PrepareGraphicInstance(SkeletonFacing? facing)
@@ -1389,7 +1394,7 @@ namespace SpriteEvo.Runtime
                 return slot.AuxiliaryInstance;
             }
 
-            if (!TryCreateSiblingInstance(slot.Asset, false, out ISkeletonInstance created))
+            if (!TryCreateSiblingInstance(slot.Asset, slot.AssetSource, false, out ISkeletonInstance created))
             {
                 slot.AuxiliaryLoadFailed = true;
                 return null;
@@ -1418,7 +1423,10 @@ namespace SpriteEvo.Runtime
         {
             for (int index = 0; index < faces.Count; index++)
             {
-                if (faces[index].AssetSource.Equals(assetSource)) return index;
+                SkeletonAssetSource existing = faces[index].AssetSource;
+                if (existing.Equals(assetSource) &&
+                    (ReferenceEquals(existing.AimBindings, assetSource.AimBindings) ||
+                        existing.AimBindings?.Matches(assetSource.AimBindings) == true)) return index;
             }
 
             faces.Add(new FaceSlot(assetSource));

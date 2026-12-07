@@ -696,6 +696,7 @@ namespace SpriteEvo
 
         internal override void ReleaseInstance(bool unregister)
         {
+            if (unregister) ClearAimTargetsOnRelease();
             bool hadRenderNode = renderNode != null;
             BehaviorRunner runner = behaviorRunner;
             SkeletonHostRecord currentModel = hostRecord;

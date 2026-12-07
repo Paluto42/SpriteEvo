@@ -505,6 +505,68 @@ namespace SpriteEvo.Runtime
 
         internal int AssetFailedClearGeneration => assetLoadService != null ? assetLoadService.FailedClearGeneration : 0;
 
+        SkeletonAimTargets mapAimTargets;
+        Matrix4x4 mapAimMatrix;
+        bool evaluatingAnchorPose;
+
+        internal SkeletonMapMeshes PrepareMapMeshes(SkeletonFacing facing, SkeletonRenderEffect effect, bool suppressPoseModifier,
+            SkeletonAimTargets targets, in Matrix4x4 matrix)
+        {
+            SkeletonAimTargets previousTargets = mapAimTargets;
+            Matrix4x4 previousMatrix = mapAimMatrix;
+            mapAimTargets = suppressPoseModifier ? null : targets;
+            mapAimMatrix = matrix;
+            try
+            {
+                return PrepareMeshes(facing, 0f, effect, suppressPoseModifier);
+            }
+            finally
+            {
+                mapAimTargets = previousTargets;
+                mapAimMatrix = previousMatrix;
+            }
+        }
+
+        internal virtual ISkeletonInstance GetAnchorInstance(SkeletonFacing facing) => null;
+
+        internal bool TryGetAnchor(SkeletonFacing facing, SkeletonAimTargets targets, in Matrix4x4 matrix, string anchorId,
+            out Vector2 position, out Vector2 direction)
+        {
+            position = default;
+            direction = default;
+            if (disposed || evaluatingAnchorPose) return false;
+
+            evaluatingAnchorPose = true;
+            try
+            {
+                if (GetAnchorInstance(facing) is not ISkeletonAimInstance instance) return false;
+                instance.SetAimInput(facing, ResolveGeometryFacing(facing), targets, in matrix);
+                return instance.TryGetAnchor(anchorId, out position, out direction);
+            }
+            finally
+            {
+                evaluatingAnchorPose = false;
+            }
+        }
+
+        internal void PrepareRenderGeometry(ISkeletonInstance instance, SkeletonFacing facing, SkeletonFacing? geometryFacing, bool suppressPoseModifier)
+        {
+            bool wasEvaluating = evaluatingAnchorPose;
+            evaluatingAnchorPose = true;
+            try
+            {
+                if (instance is ISkeletonAimInstance aim)
+                {
+                    aim.SetAimInput(facing, geometryFacing, suppressPoseModifier ? null : mapAimTargets, in mapAimMatrix);
+                }
+                PrepareInstanceGeometry(instance, geometryFacing, suppressPoseModifier);
+            }
+            finally
+            {
+                evaluatingAnchorPose = wasEvaluating;
+            }
+        }
+
         internal bool IsAssetMarkedFailed(SkeletonAssetSource source)
         {
             return !disposed && assetLoadService != null && assetLoadService.IsMarkedFailed(source);
@@ -527,6 +589,7 @@ namespace SpriteEvo.Runtime
             {
                 SkeletonInstanceOptions options = Model.Instance.WithOptions(applyInitialAnimation, EffectiveStrictValidation);
                 instance = asset.BackendAsset.CreateInstance(in options);
+                if (instance is ISkeletonAimInstance aim) aim.SetAimBindings(assetSource.AimBindings);
                 return instance != null;
             }
             catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or ArgumentException)
@@ -550,6 +613,12 @@ namespace SpriteEvo.Runtime
             bool applyInitialAnimation,
             out ISkeletonInstance instance)
         {
+            return TryCreateSiblingInstance(existingAsset, null, applyInitialAnimation, out instance);
+        }
+
+        internal bool TryCreateSiblingInstance(SkeletonDataAsset existingAsset, SkeletonAssetSource source,
+            bool applyInitialAnimation, out ISkeletonInstance instance)
+        {
             instance = null;
             if (disposed || existingAsset == null || Model == null) return false;
 
@@ -557,6 +626,7 @@ namespace SpriteEvo.Runtime
             {
                 SkeletonInstanceOptions options = Model.Instance.WithOptions(applyInitialAnimation, EffectiveStrictValidation);
                 instance = existingAsset.BackendAsset.CreateInstance(in options);
+                if (instance is ISkeletonAimInstance aim) aim.SetAimBindings(source?.AimBindings);
                 return instance != null;
             }
             catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or ArgumentException)
@@ -1179,6 +1249,10 @@ namespace SpriteEvo.Runtime
 
         protected static void PrepareInstanceGeometry(ISkeletonInstance target, SkeletonFacing? geometryFacing)
         {
+            if (target is ISkeletonAimInstance aim)
+            {
+                aim.SetAimInput(geometryFacing ?? SkeletonFacing.South, geometryFacing, null, Matrix4x4.identity);
+            }
             PrepareInstanceGeometry(target, geometryFacing, false);
         }
 

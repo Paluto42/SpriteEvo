@@ -75,11 +75,13 @@ namespace SpriteEvo.Runtime
 
             SkeletonFacing? geometryFacing = ResolveGeometryFacing(facing);
             int cacheSlot = ResolveMeshSlot(facing);
-            PrepareInstanceGeometry(instance, geometryFacing, suppressPoseModifier);
+            PrepareRenderGeometry(instance, facing, geometryFacing, suppressPoseModifier);
             if (IsDisposed || instance == null) return null;
 
             return UpdateMeshBank(meshBank, cacheSlot, suppressPoseModifier, instance, asset, maxSlotDepthSpan, effect);
         }
+
+        internal override ISkeletonInstance GetAnchorInstance(SkeletonFacing facing) => instance;
 
         public override ISkeletonInstance PrepareGraphicInstance(SkeletonFacing? facing)
         {

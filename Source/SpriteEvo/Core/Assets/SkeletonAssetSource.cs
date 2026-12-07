@@ -1,3 +1,4 @@
+using SpriteEvo.Runtime;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
@@ -40,6 +41,8 @@ namespace SpriteEvo.Assets
         public float Scale { get; }
 
         public float DefaultMix { get; }
+
+        internal SkeletonAimBindings AimBindings { get; init; }
 
         public IReadOnlyList<AnimationMix> Mixes => readOnlyMixes;
 

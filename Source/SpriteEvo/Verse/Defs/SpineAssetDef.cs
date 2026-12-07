@@ -13,7 +13,7 @@ namespace SpriteEvo
         public float duration;
     }
 
-    public class SpineAssetDef : Def
+    public partial class SpineAssetDef : Def
     {
         public SpineRuntimeVersion runtimeVersion = SpineRuntimeVersion.Spine42;
 
@@ -87,7 +87,7 @@ namespace SpriteEvo
                 straightAlphaInput,
                 scale,
                 defaultMix,
-                convertedMixes);
+                convertedMixes) { AimBindings = FreezeAimBindings() };
             // 未绑定 modContentPack 时不写入缓存，避免构造中途读取导致永久锁定 null 根目录。
             if (modContentPack != null)
             {
@@ -402,6 +402,11 @@ namespace SpriteEvo
         public override IEnumerable<string> ConfigErrors()
         {
             foreach (string error in base.ConfigErrors())
+            {
+                yield return error;
+            }
+
+            foreach (string error in AimConfigErrors())
             {
                 yield return error;
             }

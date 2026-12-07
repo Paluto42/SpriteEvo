@@ -603,14 +603,9 @@ internal partial class SkeletonRuntime : ISkeletonInstance, IAppearanceResettabl
             skeleton.UpdateWorldTransform();
 #endif
         }
-        else if (posePending)
+        else if (!EnsurePose(false))
         {
-            SyncAppliedTrackCursors();
-            ApplyPose(true);
-        }
-        else if (poseModifierPending)
-        {
-            RunDeferredPoseModifier();
+            return false;
         }
         if (disposed || !bone.Active) return false;
         transform = new SkeletonBoneTransform(
@@ -636,30 +631,7 @@ internal partial class SkeletonRuntime : ISkeletonInstance, IAppearanceResettabl
 
     bool PrepareGeometry(int? facing, bool suppressPoseModifier)
     {
-        if (disposed) return false;
-        if (applyPoseDepth == 0 && !inPoseModifier)
-        {
-            if (suppressPoseModifier)
-            {
-                if (posePending || lastPoseUsedModifier)
-                {
-                    SyncAppliedTrackCursors();
-                    ApplyPose(false);
-                    if (disposed) return false;
-                }
-            }
-            else if (posePending)
-            {
-                SyncAppliedTrackCursors();
-                ApplyPose(true);
-                if (disposed) return false;
-            }
-            else if (poseModifierPending)
-            {
-                RunDeferredPoseModifier();
-                if (disposed) return false;
-            }
-        }
+        if (!EnsurePose(suppressPoseModifier)) return false;
         if (!geometryDirty && lastFacing == facing) return false;
         builder.Build(skeleton, facing);
         lastFacing = facing;
@@ -668,16 +640,38 @@ internal partial class SkeletonRuntime : ISkeletonInstance, IAppearanceResettabl
         return true;
     }
 
-    void RunDeferredPoseModifier()
+    // 查询与绘制共用姿态刷新；只有绘制随后生成网格。
+    bool EnsurePose(bool suppressPoseModifier)
     {
+        if (disposed || applyPoseDepth != 0 || inPoseModifier) return false;
+        if (posePending)
+        {
+            SyncAppliedTrackCursors();
+            ApplyPose(!suppressPoseModifier);
+        }
+        else if (lastPoseUsedModifier && (suppressPoseModifier || aimInputDirty))
+        {
+            ApplyPose(!suppressPoseModifier, false);
+        }
+        else if (!suppressPoseModifier && (aimInputDirty || poseModifierPending))
+        {
+            RunPoseModifiers();
+        }
+        return !disposed;
+    }
+
+    void RunPoseModifiers()
+    {
+        aimInputDirty = false;
         poseModifierPending = false;
-        if (poseModifier == null || disposed || applyPoseDepth > 0 || inPoseModifier) return;
+        if (disposed || (poseModifier == null && aimTargets == null)) return;
 
         applyPoseDepth++;
         inPoseModifier = true;
         try
         {
             InvokePoseModifier();
+            ApplyAimTargets();
             lastPoseUsedModifier = true;
             geometryDirty = true;
         }
@@ -728,6 +722,11 @@ internal partial class SkeletonRuntime : ISkeletonInstance, IAppearanceResettabl
 
     void ApplyPose(bool invokePoseModifier)
     {
+        ApplyPose(invokePoseModifier, true);
+    }
+
+    void ApplyPose(bool invokePoseModifier, bool applyAnimation)
+    {
         if (applyPoseDepth > 0 || disposed)
         {
             posePending = true;
@@ -740,10 +739,10 @@ internal partial class SkeletonRuntime : ISkeletonInstance, IAppearanceResettabl
         applyPoseDepth++;
         try
         {
-            state.Apply(skeleton);
+            if (applyAnimation) state.Apply(skeleton);
             if (disposed) return;
 
-            if (FlushPendingTrackRestores())
+            if (applyAnimation && FlushPendingTrackRestores())
             {
                 if (disposed) return;
                 restoringTrack = true;
@@ -784,34 +783,20 @@ internal partial class SkeletonRuntime : ISkeletonInstance, IAppearanceResettabl
                 }
             }
 #if SPINE42
-            UpdateWorldTransformWithPhysics();
+            // 仅瞄准输入变化时不重发动画事件，也不消耗待用的物理步进。
+            if (applyAnimation) UpdateWorldTransformWithPhysics();
+            else skeleton.UpdateWorldTransform(Skeleton.Physics.Pose);
 #else
             skeleton.UpdateWorldTransform();
 #endif
-            if (poseModifier != null && !disposed)
+            lastPoseUsedModifier = false;
+            if (invokePoseModifier)
             {
-                if (invokePoseModifier)
-                {
-                    inPoseModifier = true;
-                    try
-                    {
-                        InvokePoseModifier();
-                        lastPoseUsedModifier = true;
-                    }
-                    finally
-                    {
-                        inPoseModifier = false;
-                    }
-                }
-                else
-                {
-                    lastPoseUsedModifier = false;
-                    poseModifierPending = true;
-                }
+                RunPoseModifiers();
             }
             else
             {
-                lastPoseUsedModifier = false;
+                poseModifierPending = poseModifier != null || aimTargets != null;
             }
             geometryDirty = true;
         }
