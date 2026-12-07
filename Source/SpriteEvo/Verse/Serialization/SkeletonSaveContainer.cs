@@ -79,12 +79,12 @@ namespace SpriteEvo.Serialization
     {
         readonly ThingWithComps parent;
         CompSkeletonBase owner;
-        SkeletonSaveContext context;
+        SkeletonSaveParms context;
         string channel;
         string formatId;
         bool formatMatched;
 
-        internal SkeletonChannelSave(CompSkeletonBase owner, SkeletonSaveContext context)
+        internal SkeletonChannelSave(CompSkeletonBase owner, SkeletonSaveParms context)
         {
             this.owner = owner;
             this.context = context;
@@ -126,7 +126,7 @@ namespace SpriteEvo.Serialization
                     return;
                 }
 
-                context = new SkeletonSaveContext(owner);
+                context = new SkeletonSaveParms(owner);
                 SkeletonStateSerializer serializer = owner.ActiveSerializer;
                 if (serializer != null)
                 {
@@ -244,7 +244,7 @@ namespace SpriteEvo.Serialization
                 if (comps[index] is not CompSkeletonBase channel) continue;
                 if (!channel.IsPrimaryOwnerForChannel()) continue;
                 if (!channel.HasActivePersistence()) continue;
-                SkeletonSaveContext context = new(channel);
+                SkeletonSaveParms context = new(channel);
                 if (!channel.ShouldWriteSaveEntry(context)) continue;
 
                 entries ??= [];

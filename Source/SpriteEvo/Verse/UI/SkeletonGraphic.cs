@@ -67,7 +67,7 @@ namespace SpriteEvo.UI
         Action<int, string> completedHandlers;
         Action<int, string> eventHandlers;
         Action<SkeletonEventData> eventDataHandlers;
-        Action<ISkeletonPoseContext> poseModifier;
+        Action<ISkeletonPose> poseModifier;
 
         int bindingSerial;
         int commitSerial;
@@ -915,7 +915,7 @@ namespace SpriteEvo.UI
             return animator.TryGetBoneLocalPosition(boneName, out position);
         }
 
-        public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        public void SetPoseModifier(Action<ISkeletonPose> modifier)
         {
             if (!UnityData.IsInMainThread || disposed) return;
             poseModifier = modifier;

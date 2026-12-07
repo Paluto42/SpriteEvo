@@ -5,7 +5,7 @@ using Verse;
 
 namespace SpriteEvo.Runtime
 {
-    public class SpineRuntimeAdapterRegistry
+    public class SpineRuntimeAdapters
     {
         readonly Lock gate = new();
         readonly Dictionary<SpineRuntimeVersion, ISpineRuntimeAdapter> adapters = [];

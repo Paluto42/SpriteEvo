@@ -182,7 +182,7 @@ namespace SpriteEvo.Runtime
         bool TryGetBoneLocalTransform(string boneName, out SkeletonBoneTransform transform);
 
         /// <summary>注册单帧基础姿态解算完成后的自定义姿态回调（仅作用于当前实例；传入 null 清除）。</summary>
-        void SetPoseModifier(Action<ISkeletonPoseContext> modifier);
+        void SetPoseModifier(Action<ISkeletonPose> modifier);
 
         /// <summary>标记当前骨骼姿态为脏，强制在下次几何构建或骨骼查询前重新解算基础姿态与后处理回调。</summary>
         void InvalidatePose();

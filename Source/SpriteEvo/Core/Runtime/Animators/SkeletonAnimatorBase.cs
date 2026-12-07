@@ -417,7 +417,7 @@ namespace SpriteEvo.Runtime
             return TryGetBoneLocalTransform(boneName, out transform);
         }
 
-        public abstract void SetPoseModifier(Action<ISkeletonPoseContext> modifier);
+        public abstract void SetPoseModifier(Action<ISkeletonPose> modifier);
 
         public abstract void InvalidatePose();
 

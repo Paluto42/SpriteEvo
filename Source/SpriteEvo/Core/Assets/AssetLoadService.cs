@@ -10,10 +10,10 @@ namespace SpriteEvo.Assets
     public class AssetLoadService
     {
         readonly AssetPool assetPool;
-        readonly SpineRuntimeAdapterRegistry adapterRegistry;
+        readonly SpineRuntimeAdapters adapterRegistry;
         readonly AssetPreloader preloader;
 
-        public AssetLoadService(AssetPool assetPool, SpineRuntimeAdapterRegistry adapterRegistry)
+        public AssetLoadService(AssetPool assetPool, SpineRuntimeAdapters adapterRegistry)
         {
             this.assetPool = assetPool;
             this.adapterRegistry = adapterRegistry;

@@ -11,7 +11,7 @@ namespace SpriteEvo.Runtime
         bool TryGetAnchor(string id, out Vector2 position, out Vector2 direction);
     }
 
-    internal interface ISkeletonAimPose : ISkeletonPoseContext
+    internal interface ISkeletonAimPose : ISkeletonPose
     {
         int GetParentBone(int bone);
         bool AnchorReadsSubtree(in ResolvedAnchor anchor, SkeletonFacing? slotFacing, int root);

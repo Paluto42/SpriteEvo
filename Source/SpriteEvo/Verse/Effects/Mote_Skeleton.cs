@@ -455,7 +455,7 @@ namespace SpriteEvo
             return animator.TryGetBoneLocalPosition(boneName, out position);
         }
 
-        public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        public void SetPoseModifier(Action<ISkeletonPose> modifier)
         {
             if (CanControlMainThread) animator.SetPoseModifier(modifier);
         }

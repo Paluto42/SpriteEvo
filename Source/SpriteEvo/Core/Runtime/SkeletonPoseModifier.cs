@@ -50,7 +50,7 @@ namespace SpriteEvo.Runtime
     }
 
     /// <summary>骨骼单帧基础姿态与约束解算完成、几何构建前的后处理回调上下文。</summary>
-    public interface ISkeletonPoseContext
+    public interface ISkeletonPose
     {
         /// <summary>当前底层骨骼实例的唯一标识，供调用方按实例缓存骨骼与槽位索引。</summary>
         int InstanceId { get; }

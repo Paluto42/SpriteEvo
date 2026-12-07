@@ -7,7 +7,7 @@ namespace SpriteEvo
 {
     internal static class EvoRuntime
     {
-        static readonly SpineRuntimeAdapterRegistry adapterRegistry = new();
+        static readonly SpineRuntimeAdapters adapterRegistry = new();
 
         static readonly AssetPool assetPool = new();
         internal static AssetLoadService Assets { get; } = new AssetLoadService(assetPool, adapterRegistry);

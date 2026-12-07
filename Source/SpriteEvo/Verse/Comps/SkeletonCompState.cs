@@ -12,7 +12,7 @@ namespace SpriteEvo
         internal Action<int, string> completedHandlers;
         internal Action<int, string> eventHandlers;
         internal Action<SkeletonEventData> eventDataHandlers;
-        internal Action<ISkeletonPoseContext> poseModifier;
+        internal Action<ISkeletonPose> poseModifier;
 
         internal bool loadedVariantExplicit;
         internal bool loadedSkinExplicit;
@@ -252,7 +252,7 @@ namespace SpriteEvo
             return false;
         }
 
-        internal void SetPoseModifier(Action<ISkeletonPoseContext> modifier, SkeletonAnimatorBase liveAnimator)
+        internal void SetPoseModifier(Action<ISkeletonPose> modifier, SkeletonAnimatorBase liveAnimator)
         {
             if (!UnityData.IsInMainThread) return;
 

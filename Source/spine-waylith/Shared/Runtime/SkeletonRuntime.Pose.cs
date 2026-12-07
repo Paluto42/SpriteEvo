@@ -11,7 +11,7 @@ namespace Spine42.Waylith.Runtime;
 namespace Spine38.Waylith.Runtime;
 #endif
 
-internal partial class SkeletonRuntime : ISkeletonPoseContext
+internal partial class SkeletonRuntime : ISkeletonPose
 {
     struct SubtreeLocalPose
     {
@@ -25,13 +25,13 @@ internal partial class SkeletonRuntime : ISkeletonPoseContext
         public float ShearY;
     }
 
-    Action<ISkeletonPoseContext> poseModifier;
+    Action<ISkeletonPose> poseModifier;
     float[] poseVertices;
     List<SubtreeLocalPose> subtreePoses;
 
     public int InstanceId => instanceId;
 
-    public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+    public void SetPoseModifier(Action<ISkeletonPose> modifier)
     {
         if (disposed || ReferenceEquals(poseModifier, modifier)) return;
 
@@ -52,7 +52,7 @@ internal partial class SkeletonRuntime : ISkeletonPoseContext
 
     void InvokePoseModifier()
     {
-        Action<ISkeletonPoseContext> modifier = poseModifier;
+        Action<ISkeletonPose> modifier = poseModifier;
         if (modifier == null || disposed) return;
 
         try

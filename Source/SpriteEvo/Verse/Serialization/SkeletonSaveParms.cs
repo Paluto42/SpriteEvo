@@ -6,14 +6,14 @@ using Verse;
 
 namespace SpriteEvo.Serialization
 {
-    public class SkeletonSaveContext
+    public class SkeletonSaveParms
     {
         readonly CompSkeletonBase owner;
         SkeletonFollowState loadedFollow;
         bool tracksCaptured;
         List<TrackState> persistableTracks;
 
-        internal SkeletonSaveContext(CompSkeletonBase owner)
+        internal SkeletonSaveParms(CompSkeletonBase owner)
         {
             this.owner = owner;
         }

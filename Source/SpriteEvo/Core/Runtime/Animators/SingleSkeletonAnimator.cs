@@ -329,7 +329,7 @@ namespace SpriteEvo.Runtime
             return instance.TryGetBoneLocalTransform(boneName, out transform);
         }
 
-        public override void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        public override void SetPoseModifier(Action<ISkeletonPose> modifier)
         {
             if (!IsDisposed && instance != null) instance.SetPoseModifier(modifier);
         }

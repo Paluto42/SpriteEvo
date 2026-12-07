@@ -61,7 +61,7 @@ namespace SpriteEvo.Assets
             }
         }
 
-        readonly SpineRuntimeAdapterRegistry adapterRegistry;
+        readonly SpineRuntimeAdapters adapterRegistry;
         readonly long maxUnclaimedBytes;
         readonly Lock gate = new();
 
@@ -75,12 +75,12 @@ namespace SpriteEvo.Assets
         int runningCount;
         long readyBytes;
 
-        public AssetPreloader(SpineRuntimeAdapterRegistry adapterRegistry)
+        public AssetPreloader(SpineRuntimeAdapters adapterRegistry)
             : this(adapterRegistry, DefaultMaxUnclaimedBytes)
         {
         }
 
-        internal AssetPreloader(SpineRuntimeAdapterRegistry adapterRegistry, long maxUnclaimedBytes)
+        internal AssetPreloader(SpineRuntimeAdapters adapterRegistry, long maxUnclaimedBytes)
         {
             this.adapterRegistry = adapterRegistry;
             this.maxUnclaimedBytes = maxUnclaimedBytes > 0L ? maxUnclaimedBytes : DefaultMaxUnclaimedBytes;

@@ -210,7 +210,7 @@ namespace SpriteEvo
             return target.TryGetBoneLocalTransform(boneName, out transform);
         }
 
-        public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        public void SetPoseModifier(Action<ISkeletonPose> modifier)
         {
             if (CanControlMainThread) target.SetPoseModifier(modifier);
         }

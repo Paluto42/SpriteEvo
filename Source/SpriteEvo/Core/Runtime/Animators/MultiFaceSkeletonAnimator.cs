@@ -55,7 +55,7 @@ namespace SpriteEvo.Runtime
         float physicsWind;
         float physicsGravity;
         float physicsMixScale = 1f;
-        Action<ISkeletonPoseContext> poseModifier;
+        Action<ISkeletonPose> poseModifier;
 
         ISkeletonInstance ActiveInstance
         {
@@ -781,7 +781,7 @@ namespace SpriteEvo.Runtime
             return renderInstance.TryGetBoneLocalTransform(boneName, out transform);
         }
 
-        public override void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        public override void SetPoseModifier(Action<ISkeletonPose> modifier)
         {
             if (IsDisposed) return;
 

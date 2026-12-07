@@ -115,12 +115,12 @@ namespace SpriteEvo
             return runtimeType != typeof(CompSkeletonPawn) && runtimeType != typeof(CompSkeletonDirect);
         }
 
-        internal bool ShouldWriteSaveEntry(SkeletonSaveContext context)
+        internal bool ShouldWriteSaveEntry(SkeletonSaveParms context)
         {
             return HasExtraSaveData || ShouldSaveChannel(context);
         }
 
-        internal void ExposeChannelEntryState(SkeletonSaveContext context)
+        internal void ExposeChannelEntryState(SkeletonSaveParms context)
         {
             ExposeChannelState(context);
         }
@@ -201,13 +201,13 @@ namespace SpriteEvo
             }
         }
 
-        protected virtual bool ShouldSaveChannel(SkeletonSaveContext context)
+        protected virtual bool ShouldSaveChannel(SkeletonSaveParms context)
         {
             SkeletonStateSerializer serializer = Serializer;
             return serializer != null && serializer.ShouldSave(context);
         }
 
-        protected virtual void ExposeChannelState(SkeletonSaveContext context)
+        protected virtual void ExposeChannelState(SkeletonSaveParms context)
         {
             Serializer?.Expose(context);
         }
@@ -702,7 +702,7 @@ namespace SpriteEvo
             return state.TryGetBoneLocalTransform(boneName, out transform);
         }
 
-        public void SetPoseModifier(Action<ISkeletonPoseContext> modifier)
+        public void SetPoseModifier(Action<ISkeletonPose> modifier)
         {
             state.SetPoseModifier(modifier, Animator);
         }

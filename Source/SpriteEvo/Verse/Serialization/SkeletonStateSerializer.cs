@@ -12,7 +12,7 @@ namespace SpriteEvo.Serialization
         // 非 null 时会作为 <fmt> 写入通道节点，用于在切换自定义序列化器时防止格式错解。
         public virtual string FormatId => null;
 
-        public virtual bool ShouldSave(SkeletonSaveContext context)
+        public virtual bool ShouldSave(SkeletonSaveParms context)
         {
             if (context.IsCleared || context.ActiveDef != context.DefaultDef || context.HasFollow) return true;
 
@@ -30,7 +30,7 @@ namespace SpriteEvo.Serialization
             return context.HasPersistableTracks(in defaults);
         }
 
-        public virtual void Expose(SkeletonSaveContext context)
+        public virtual void Expose(SkeletonSaveParms context)
         {
             SkeletonCompState state = context.State;
             context.ExposeIdentity();
@@ -51,12 +51,12 @@ namespace SpriteEvo.Serialization
         }
 
         // 当存档节点中的 <fmt> 与当前 FormatId 不一致时调用；返回 false 表示放弃解析并安全回退至 Def 默认态。
-        public virtual bool TryMigrateFrom(string savedFormatId, SkeletonSaveContext context)
+        public virtual bool TryMigrateFrom(string savedFormatId, SkeletonSaveParms context)
         {
             return false;
         }
 
-        static void WriteSparseState(SkeletonSaveContext context, SkeletonCompState state)
+        static void WriteSparseState(SkeletonSaveParms context, SkeletonCompState state)
         {
             SkeletonDefaults defaults = context.ResolveDefaults();
 
@@ -118,7 +118,7 @@ namespace SpriteEvo.Serialization
             }
         }
 
-        static void ReadSparseState(SkeletonSaveContext context, SkeletonCompState state)
+        static void ReadSparseState(SkeletonSaveParms context, SkeletonCompState state)
         {
             state.loadedVariantExplicit = HasChildNode("variant");
             state.loadedSkinExplicit = HasChildNode("skin");
@@ -218,16 +218,16 @@ namespace SpriteEvo.Serialization
                 {
                     renderOrder = effect.RenderOrder;
                     alphaCutoff = effect.AlphaCutoff;
-                    normalStraightShader = SkeletonSaveContext.FindShaderDef(effect.NormalStraightShader);
-                    normalPremultipliedShader = SkeletonSaveContext.FindShaderDef(effect.NormalPremultipliedShader);
-                    nonNormalShader = SkeletonSaveContext.FindShaderDef(effect.NonNormalShader);
+                    normalStraightShader = SkeletonSaveParms.FindShaderDef(effect.NormalStraightShader);
+                    normalPremultipliedShader = SkeletonSaveParms.FindShaderDef(effect.NormalPremultipliedShader);
+                    nonNormalShader = SkeletonSaveParms.FindShaderDef(effect.NonNormalShader);
                     fillColor = effect.FillColor;
                     fillPhase = effect.FillPhase;
                     hasOutline = effect.HasOutline;
                     outlineColor = effect.OutlineColor;
                     outlineWidth = effect.OutlineWidth;
                     outlineAlphaCutoff = effect.OutlineAlphaCutoff;
-                    outlineShader = SkeletonSaveContext.FindShaderDef(effect.OutlineShader);
+                    outlineShader = SkeletonSaveParms.FindShaderDef(effect.OutlineShader);
                 }
 
                 Scribe_Values.Look(ref renderOrder, "order", SkeletonRenderOrderMode.Normal, false);
