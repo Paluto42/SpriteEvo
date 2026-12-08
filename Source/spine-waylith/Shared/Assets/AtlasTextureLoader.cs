@@ -55,6 +55,7 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
         public int Width;
         public int Height;
         public bool IsOpaque;
+        public bool NeedsPremultiply;
 
         public TextureFilter MagFilter;
         public TextureFilter MinFilter;
@@ -129,8 +130,15 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
 
         bool hasExplicitPma = pageAlpha.TryGetValue(page.name, out bool explicitPma) ||
             (page.name != null && pageAlpha.TryGetValue(page.name.Trim(), out explicitPma));
-        bool pma = hasExplicitPma ? explicitPma : defaultPma;
-        AtlasTexture handle = new(null, pma);
+        bool inputPremultiplied = hasExplicitPma ? explicitPma : defaultPma;
+        // 直通 Alpha 页按 PNG 原色就地转为 PMA，统一走 One/OneMinusSrcAlpha 混合，避免透明边界 (0,0,0,0) 在双线性过滤与 Mipmap 下拉出暗缝。
+        bool needsPremultiply = !inputPremultiplied;
+        if (rgba != null && needsPremultiply)
+        {
+            PremultiplyRgba32(rgba);
+        }
+
+        AtlasTexture handle = new(null, true);
         page.rendererObject = handle;
         pendingUploads.Add(new PendingPageUpload
         {
@@ -142,6 +150,7 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
             Width = width,
             Height = height,
             IsOpaque = isOpaque,
+            NeedsPremultiply = needsPremultiply,
             MagFilter = page.magFilter,
             MinFilter = page.minFilter,
             UWrap = page.uWrap,
@@ -168,6 +177,10 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
                     rgba = DecodeWithStb(upload.Encoded, upload.TexturePath, out width, out height);
                     ValidateDimensions(upload.Page, upload.TexturePath, width, height);
                     isOpaque = TexturePixelData.IsOpaqueRgba32(rgba);
+                    if (upload.NeedsPremultiply)
+                    {
+                        PremultiplyRgba32(rgba);
+                    }
                 }
 
                 int mipCount = upload.MinFilter is TextureFilter.Linear or TextureFilter.Nearest
@@ -256,6 +269,26 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
         width = image.Width;
         height = image.Height;
         return image.AsSpan().ToArray();
+    }
+
+    static void PremultiplyRgba32(byte[] rgba)
+    {
+        for (int index = 0; (index + 3) < rgba.Length; index += 4)
+        {
+            int alpha = rgba[index + 3];
+            if (alpha == 255) continue;
+            if (alpha == 0)
+            {
+                rgba[index] = 0;
+                rgba[index + 1] = 0;
+                rgba[index + 2] = 0;
+                continue;
+            }
+
+            rgba[index] = (byte)(((rgba[index] * alpha) + 127) / 255);
+            rgba[index + 1] = (byte)(((rgba[index + 1] * alpha) + 127) / 255);
+            rgba[index + 2] = (byte)(((rgba[index + 2] * alpha) + 127) / 255);
+        }
     }
 
     static TextureWrapMode GetWrapMode(TextureWrap wrap)

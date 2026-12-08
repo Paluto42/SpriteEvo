@@ -72,3 +72,7 @@ SHA256SUMS.txt
 /Main/1.7/Assemblies/*.dll
 /Source/Local.Build.props
 /Source/docs/*.local.md
+*.zip.fingerprint
+*.zip.roles
+*.zip.stamps
+/Main/About/PublishedFileId.txt
