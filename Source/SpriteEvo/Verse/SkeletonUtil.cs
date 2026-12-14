@@ -46,6 +46,12 @@ namespace SpriteEvo
             return EvoRuntime.HasRuntimeAdapter(version);
         }
 
+        [PublicApi("1.0.0-rc.1", ApiStability.Experimental)]
+        public static bool RegisterAtlasTextureDecoder(string extension, AtlasTextureDecoder decoder)
+        {
+            return EvoRuntime.RegisterAtlasTextureDecoder(extension, decoder);
+        }
+
         public static bool TryAcquireAsset(SpineAssetDef assetDef, out SkeletonAssetLease lease)
         {
             lease = null;

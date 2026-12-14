@@ -51,7 +51,13 @@ namespace SpriteEvo.Assets
 
         internal void ClearFailedStatesForVersion(SpineRuntimeVersion version)
         {
-            assetPool.ClearFailedStatesForVersion(version);
+            assetPool.ClearFailedStates(version);
+        }
+
+        internal void InvalidateAtlasTexturePreloads()
+        {
+            assetPool.ClearFailedStates(null);
+            preloader.Clear();
         }
 
         public void SetMaxIdleAssets(int limit)

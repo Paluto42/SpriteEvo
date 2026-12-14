@@ -30,5 +30,14 @@ namespace SpriteEvo
         {
             return adapterRegistry.TryGet(version, out _);
         }
+
+        internal static bool RegisterAtlasTextureDecoder(string extension, AtlasTextureDecoder decoder)
+        {
+            if (!UnityData.IsInMainThread) throw new InvalidOperationException("RegisterAtlasTextureDecoder requires the main thread.");
+            if (!AtlasTextureDecoders.TryRegister(extension, decoder)) return false;
+
+            Assets.InvalidateAtlasTexturePreloads();
+            return true;
+        }
     }
 }

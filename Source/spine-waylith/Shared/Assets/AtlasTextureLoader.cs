@@ -98,12 +98,42 @@ internal sealed class AtlasTextureLoader : TextureLoader, IDisposable
     public void Load(AtlasPage page, string path)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        string texturePath = AssetPathResolver.ResolveOrThrow(atlasFolder, path);
+        string texturePath = AtlasTextureDecoders.ResolvePagePath(atlasFolder, path, out AtlasTextureDecoder decoder);
         byte[] encoded = File.ReadAllBytes(texturePath);
         cancellationToken.ThrowIfCancellationRequested();
         // 不能使用 LoadImage：它会把相邻像素颜色渗入透明像素。PMA 页必须保留导出 PNG 的原始 RGB，否则半透明边缘会发亮。
         byte[] rgba = PngDecoder.TryDecodeRgba32(encoded, out int width, out int height);
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (rgba == null && decoder != null)
+        {
+            try
+            {
+                rgba = decoder(encoded, out width, out height);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException and not OutOfMemoryException)
+            {
+                string message = $"Failed to decode Spine atlas page '{texturePath}': {exception.Message}";
+                throw new InvalidDataException(message, exception);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+
+            long pixelCount = (long)width * height;
+            bool validDimensions = width > 0 && height > 0;
+            if (!validDimensions || pixelCount > Array.MaxLength / 4)
+            {
+                throw new InvalidDataException($"Invalid atlas page size for '{texturePath}': {width}x{height}.");
+            }
+
+            long expectedBytes = pixelCount * 4;
+            if (rgba == null || rgba.Length != expectedBytes)
+            {
+                string actual = rgba == null ? "null" : rgba.Length.ToString();
+                string message = $"Invalid RGBA32 data for '{texturePath}': expected {expectedBytes} bytes, got {actual}.";
+                throw new InvalidDataException(message);
+            }
+        }
+
         bool isOpaque = false;
         if (rgba != null)
         {

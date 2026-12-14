@@ -218,26 +218,24 @@ namespace SpriteEvo.Assets
             }
         }
 
-        internal void ClearFailedStatesForVersion(SpineRuntimeVersion version)
+        internal void ClearFailedStates(SpineRuntimeVersion? version)
         {
             if (!UnityData.IsInMainThread || loadStates.Count == 0) return;
 
-            List<SkeletonAssetSource> removable = null;
+            // .NET 10 的 Dictionary 允许遍历时移除当前项，无需另存待删键。
+            int previousCount = loadStates.Count;
             foreach (KeyValuePair<SkeletonAssetSource, LoadStateEntry> pair in loadStates)
             {
-                if (pair.Value.State == AssetLoadState.Failed && pair.Key.RuntimeVersion == version)
-                {
-                    removable ??= [];
-                    removable.Add(pair.Key);
-                }
-            }
-            if (removable == null) return;
+                if (pair.Value.State != AssetLoadState.Failed) continue;
+                if (version.HasValue && pair.Key.RuntimeVersion != version.Value) continue;
 
-            for (int index = 0; index < removable.Count; index++)
-            {
-                loadStates.Remove(removable[index]);
+                loadStates.Remove(pair.Key);
             }
-            FailedClearGeneration++;
+
+            if (loadStates.Count < previousCount)
+            {
+                FailedClearGeneration++;
+            }
         }
 
         static void EnsureMainThread()

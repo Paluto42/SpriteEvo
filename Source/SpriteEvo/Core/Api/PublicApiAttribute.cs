@@ -8,8 +8,9 @@ namespace SpriteEvo.Api
         Stable
     }
 
-    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface | AttributeTargets.Struct | AttributeTargets.Enum |
-        AttributeTargets.Field | AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Event,
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface | AttributeTargets.Struct |
+        AttributeTargets.Enum | AttributeTargets.Delegate | AttributeTargets.Field |
+        AttributeTargets.Method | AttributeTargets.Property | AttributeTargets.Event,
         Inherited = false, AllowMultiple = false)]
     public class PublicApiAttribute : Attribute
     {
